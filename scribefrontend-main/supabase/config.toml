@@ -1,0 +1,37 @@
+# Local Supabase for Gate 1 media/RLS tests. Does not use production.
+# Start only when Docker Desktop is running. Never point these ports at the hosted app project.
+
+# CLI names containers supabase_*_{project_id}. The running local stack on this
+# machine is supabase_*_MediKiosk. Do not change this id while that stack is up.
+project_id = "medikiosk-local-test"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+
+# supabase/migrations/combined dump must NOT live in migrations/ or db reset applies it twice.
+# Numbered files 001–012 only.

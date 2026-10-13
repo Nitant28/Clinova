@@ -1,0 +1,2296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ENT Scribe v1</title>
+  <!-- Google Identity Services -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <!-- Apple Sign In -->
+  <script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async defer></script>
+  <style>
+    /* ════════════════════════════════════
+       DESIGN TOKENS
+       ════════════════════════════════════ */
+    :root {
+      --blue:       #007AFF;
+      --blue-dark:  #0066DD;
+      --green:      #34C759;
+      --red:        #FF3B30;
+      --red-dark:   #E0342A;
+      --text:       #1C1C1E;
+      --text-2:     #3C3C43;
+      --text-3:     #6C6C70;
+      --muted:      #8E8E93;
+      --muted-2:    #AEAEB2;
+      --muted-3:    #C7C7CC;
+      --bg:         #F2F2F7;
+      --bg-card:    #F9F9FB;
+      --surface:    #FFFFFF;
+      --border:     #E5E5EA;
+      --border-2:   #F2F2F7;
+      --blue-tint:  rgba(0,122,255,0.08);
+      --shadow-sm:  0 2px 8px rgba(0,0,0,0.06);
+      --shadow-md:  0 8px 32px rgba(0,0,0,0.08);
+      --radius-sm:  11px;
+      --radius-md:  12px;
+      --radius-lg:  16px;
+      --transition: 0.2s ease;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    body:has(#screen-home.active) {
+      align-items: stretch;
+      justify-content: flex-start;
+    }
+
+    /* ════════════════════════════════════
+       FOCUS ACCESSIBILITY
+       ════════════════════════════════════ */
+    :focus-visible {
+      outline: 2.5px solid var(--blue);
+      outline-offset: 3px;
+      border-radius: var(--radius-sm);
+    }
+    .btn-primary:focus-visible,
+    .home-cta:focus-visible,
+    .s2-generate-btn:focus-visible,
+    .note-action-btn:focus-visible,
+    .send-action-btn:focus-visible,
+    .btn-back-outline:focus-visible { border-radius: var(--radius-md); }
+    .rec-circle:focus-visible { border-radius: 50%; outline-offset: 6px; }
+
+    /* ════════════════════════════════════
+       SCREEN TRANSITIONS
+       ════════════════════════════════════ */
+    .screen {
+      display: none;
+      width: 100%;
+      max-width: 480px;
+      padding: 20px 16px;
+    }
+
+    .screen.active {
+      display: block;
+      animation: screen-in 0.22s ease forwards;
+    }
+
+    @keyframes screen-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0);   }
+    }
+
+    /* ════════════════════════════════════
+       STEP PROGRESS INDICATOR
+       ════════════════════════════════════ */
+    .step-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 20px;
+    }
+    .step-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--border);
+      transition: background var(--transition), transform var(--transition);
+      flex-shrink: 0;
+    }
+    .step-dot.active  { background: var(--blue);  transform: scale(1.3); }
+    .step-dot.done    { background: var(--green); }
+    .step-connector {
+      flex: 1;
+      max-width: 28px;
+      height: 1.5px;
+      background: var(--border);
+      border-radius: 2px;
+      transition: background var(--transition);
+    }
+    .step-connector.done { background: var(--green); }
+
+    /* ════════════════════════════════════
+       SCREEN 1 — INTAKE FORM
+       ════════════════════════════════════ */
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      border: 0.5px solid var(--border);
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-section { padding: 24px; }
+    .card-section + .card-section { border-top: 1px solid var(--border-2); }
+
+    .wordmark {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      color: var(--blue);
+      margin-bottom: 24px;
+    }
+
+    .wordmark-icon {
+      width: 28px;
+      height: 28px;
+      background: var(--blue);
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .wordmark-icon svg { width: 16px; height: 16px; fill: var(--surface); }
+
+    /* Field row for side-by-side fields */
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .field { margin-bottom: 16px; }
+    .field:last-of-type { margin-bottom: 0; }
+
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      height: 44px;
+      padding: 0 14px;
+      background: var(--bg);
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: var(--radius-sm);
+      font-size: 15px;
+      font-family: inherit;
+      color: var(--text);
+      appearance: none;
+      transition: border-color var(--transition), background var(--transition);
+    }
+    .field input:focus,
+    .field select:focus {
+      border-bottom-color: var(--blue);
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      background: var(--surface);
+      outline: none;
+    }
+    .field input:focus:not(:focus-visible),
+    .field select:focus:not(:focus-visible) { outline: none; }
+
+    .field input::placeholder { color: var(--muted); }
+
+    .field select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%238E8E93' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      padding-right: 36px;
+      cursor: pointer;
+    }
+
+    /* Inline validation */
+    .field-error {
+      font-size: 11px;
+      color: var(--red);
+      margin-top: 5px;
+      display: none;
+      animation: error-in 0.18s ease;
+    }
+    @keyframes error-in {
+      from { opacity: 0; transform: translateY(-4px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .field input.invalid { border-bottom-color: var(--red); background: rgba(255,59,48,0.04); }
+    .field select.invalid { border-bottom-color: var(--red); background: rgba(255,59,48,0.04); }
+
+    .btn-primary {
+      display: block;
+      width: 100%;
+      height: 50px;
+      background: var(--blue);
+      color: var(--surface);
+      border: none;
+      border-radius: var(--radius-md);
+      font-size: 16px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 20px;
+      transition: opacity var(--transition), transform 0.15s ease;
+    }
+    .btn-primary:hover  { opacity: 0.9; }
+    .btn-primary:active { transform: scale(0.97); opacity: 0.85; }
+
+    /* ════════════════════════════════════
+       SCREEN 2 — CONSULTATION
+       ════════════════════════════════════ */
+    #screen-consult { max-width: 980px; }
+
+    .s2-card {
+      display: flex;
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      border: 0.5px solid var(--border);
+      overflow: hidden;
+      min-height: 660px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.06);
+    }
+
+    /* Left column */
+    .s2-left {
+      width: 40%;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      background: var(--surface);
+    }
+    .s2-left::-webkit-scrollbar { width: 4px; }
+    .s2-left::-webkit-scrollbar-track { background: transparent; }
+    .s2-left::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .s2-section { padding: 20px 24px; }
+
+    .s2-divider { height: 1px; background: var(--border-2); flex-shrink: 0; }
+
+    .s2-back-btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--blue);
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 14px;
+      transition: opacity var(--transition);
+    }
+    .s2-back-btn:hover { opacity: 0.7; }
+
+    .s2-patient-name {
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+      margin-bottom: 10px;
+    }
+
+    .s2-chips { display: flex; gap: 6px; }
+
+    .s2-chip {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--bg);
+      border-radius: 6px;
+      padding: 3px 10px;
+    }
+
+    .s2-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Consent toggle (iOS style) */
+    .s2-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .s2-toggle-text { font-size: 13px; color: var(--text-2); line-height: 1.5; flex: 1; }
+    .s2-toggle-switch { position: relative; width: 51px; height: 31px; flex-shrink: 0; }
+    .s2-toggle-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .s2-toggle-track {
+      position: absolute; inset: 0;
+      background: #E9E9EA;
+      border-radius: 31px;
+      transition: background 0.25s ease;
+    }
+    .s2-toggle-thumb {
+      position: absolute;
+      top: 2px; left: 2px;
+      width: 27px; height: 27px;
+      background: var(--surface);
+      border-radius: 50%;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.25);
+      transition: transform 0.25s ease;
+    }
+    .s2-toggle-switch input:checked ~ .s2-toggle-track  { background: var(--green); }
+    .s2-toggle-switch input:checked ~ .s2-toggle-thumb  { transform: translateX(20px); }
+
+    /* Recording circle */
+    .rec-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 0;
+    }
+
+    .rec-circle {
+      width: 108px; height: 108px;
+      border-radius: 50%;
+      border: none;
+      background: var(--bg);
+      cursor: not-allowed;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.25s ease, transform 0.15s ease;
+    }
+
+    .rec-circle::before,
+    .rec-circle::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+    .rec-circle::before { inset: -10px; border: 3px solid transparent; transition: border-color 0.25s ease; }
+    .rec-circle::after  { inset: -20px; border: 2px solid transparent; transition: border-color 0.25s ease; }
+
+    .rec-circle.ready         { background: var(--blue); cursor: pointer; }
+    .rec-circle.ready::before { border-color: rgba(0,122,255,0.25); }
+    .rec-circle.ready:hover   { background: var(--blue-dark); }
+    .rec-circle.ready:active  { transform: scale(0.93); }
+
+    .rec-circle.recording {
+      background: var(--green); cursor: pointer;
+      animation: rec-glow 1.6s ease-in-out infinite;
+    }
+    .rec-circle.recording::before { border-color: rgba(52,199,89,0.55); animation: ring-inner 1.6s ease-in-out infinite; }
+    .rec-circle.recording::after  { border-color: rgba(52,199,89,0.3);  animation: ring-outer 1.6s ease-in-out infinite 0.2s; }
+
+    .rec-circle.done         { background: var(--red); cursor: pointer; }
+    .rec-circle.done::before { border-color: rgba(255,59,48,0.25); }
+    .rec-circle.done:hover   { background: var(--red-dark); }
+    .rec-circle.done:active  { transform: scale(0.93); }
+
+    @keyframes rec-glow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(52,199,89,0); }
+      50%       { box-shadow: 0 0 18px 4px rgba(52,199,89,0.38); }
+    }
+    @keyframes ring-inner {
+      0%, 100% { transform: scale(1);    opacity: 0.7; }
+      50%       { transform: scale(1.12); opacity: 1;   }
+    }
+    @keyframes ring-outer {
+      0%, 100% { transform: scale(1);    opacity: 0.4; }
+      50%       { transform: scale(1.18); opacity: 0.8; }
+    }
+
+    .rec-circle svg { width: 40px; height: 40px; fill: var(--muted-3); transition: fill 0.25s ease; }
+    .rec-circle.ready svg,
+    .rec-circle.recording svg,
+    .rec-circle.done svg { fill: var(--surface); }
+
+    .rec-status-label {
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted-3);
+      transition: color 0.25s ease;
+    }
+    .rec-status-label.ready     { color: var(--blue); }
+    .rec-status-label.recording { color: var(--green); font-variant-numeric: tabular-nums; }
+    .rec-status-label.done      { color: var(--red); }
+
+    /* Clinical media slots */
+    .img-slots { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+
+    .img-slot {
+      position: relative;
+      width: 80px; height: 80px;
+      border-radius: var(--radius-md);
+      border: 1.5px dashed var(--muted-3);
+      background: var(--bg);
+      cursor: pointer;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: border-color var(--transition), background var(--transition);
+    }
+    .img-slot:hover { border-color: var(--blue); background: #F0F6FF; }
+
+    .img-slot input[type="file"] {
+      position: absolute; inset: 0;
+      opacity: 0; cursor: pointer;
+      width: 100%; height: 100%;
+    }
+
+    /* Polished slot inner — icon + ADD label */
+    .img-slot-inner {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      pointer-events: none;
+      color: var(--muted-3);
+      transition: color var(--transition);
+    }
+    .img-slot:hover .img-slot-inner { color: var(--blue); }
+    .img-slot-label {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .img-slot img,
+    .img-slot video {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      border-radius: 10px;
+      display: none;
+      transition: transform 0.3s ease;
+    }
+    .img-slot.filled { border: none; cursor: default; }
+    .img-slot.filled img,
+    .img-slot.filled video { display: block; }
+    .img-slot.filled input { display: none; }
+    .img-slot.filled .img-slot-inner { display: none; }
+    .img-slot.filled:hover img,
+    .img-slot.filled:hover video { transform: scale(1.05); }
+
+    .media-type-badge {
+      position: absolute; bottom: 5px; left: 5px;
+      background: rgba(0,0,0,0.55);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 9px; font-weight: 700; letter-spacing: 0.05em;
+      color: var(--surface);
+      display: none; z-index: 3;
+    }
+    .img-slot.filled .media-type-badge { display: block; }
+
+    .img-delete {
+      position: absolute; top: 5px; right: 5px;
+      width: 22px; height: 22px;
+      border-radius: 50%;
+      background: rgba(0,0,0,0.55);
+      border: none; cursor: pointer;
+      display: none;
+      align-items: center; justify-content: center;
+      padding: 0; z-index: 4;
+      transition: background 0.15s ease;
+    }
+    .img-delete:hover { background: var(--red); }
+    .img-slot.filled .img-delete { display: flex; }
+    .img-delete svg { width: 10px; height: 10px; stroke: var(--surface); stroke-width: 2.2; stroke-linecap: round; }
+
+    .img-hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+    /* Diagnosis inputs */
+    .s2-diag-field { margin-bottom: 14px; }
+    .s2-diag-field:last-child { margin-bottom: 0; }
+
+    .s2-select, .s2-input, .s2-textarea-input {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      color: var(--muted);
+      appearance: none;
+      transition: border-color var(--transition), background var(--transition);
+    }
+    .s2-select, .s2-input { height: 40px; padding: 0 12px; }
+    .s2-select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238E8E93' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      padding-right: 30px;
+      cursor: pointer;
+    }
+    .s2-select option { background: var(--surface); color: var(--text); }
+    .s2-select.selected { color: var(--text); }
+    .s2-select:focus, .s2-input:focus, .s2-textarea-input:focus {
+      border-color: var(--blue);
+      background: var(--surface);
+      outline: none;
+    }
+    .s2-input { color: var(--text); }
+    .s2-input::placeholder, .s2-textarea-input::placeholder { color: var(--muted); }
+    .s2-textarea-input { padding: 10px 12px; resize: none; line-height: 1.6; color: var(--text); }
+
+    .s2-icd-badge {
+      font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 10px; font-weight: 600; letter-spacing: 0.06em;
+      color: var(--blue);
+      background: var(--blue-tint);
+      border: 1px solid rgba(0,122,255,0.2);
+      border-radius: 4px;
+      padding: 1px 6px;
+      opacity: 0; transform: scale(0.88);
+      transition: opacity var(--transition), transform var(--transition);
+      pointer-events: none;
+    }
+    .s2-icd-badge.visible { opacity: 1; transform: scale(1); }
+
+    .s2-generate-btn {
+      width: 100%; height: 50px;
+      background: var(--blue);
+      border: none;
+      border-radius: var(--radius-md);
+      font-family: inherit; font-size: 15px; font-weight: 500;
+      color: var(--surface);
+      cursor: pointer;
+      transition: opacity var(--transition), transform 0.15s ease;
+    }
+    .s2-generate-btn:hover  { opacity: 0.88; }
+    .s2-generate-btn:active { transform: scale(0.97); }
+
+    /* Note action buttons */
+    .note-actions {
+      display: none;
+      gap: 10px;
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .note-actions.visible { display: flex; }
+
+    .note-action-btn {
+      flex: 1; height: 44px;
+      background: var(--surface);
+      border: 0.5px solid var(--blue);
+      border-radius: var(--radius-md);
+      font-family: inherit; font-size: 13px; font-weight: 500;
+      color: var(--blue);
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.12s ease;
+    }
+    .note-action-btn:hover  { background: #F0F6FF; }
+    .note-action-btn:active { transform: scale(0.97); }
+
+    .note-action-btn--primary {
+      background: var(--blue); color: var(--surface); border-color: var(--blue);
+    }
+    .note-action-btn--primary:hover { background: var(--blue-dark); }
+
+    /* Copy animation */
+    .copy-check { display: inline-flex; align-items: center; gap: 5px; }
+    .copy-check svg { animation: check-pop 0.25s ease; }
+    @keyframes check-pop {
+      0%   { transform: scale(0); opacity: 0; }
+      60%  { transform: scale(1.3); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* Right column */
+    .s2-right {
+      width: 60%;
+      display: flex; flex-direction: column;
+      background: var(--bg-card);
+    }
+
+    .s2-note-header {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex; align-items: center; justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .s2-note-label {
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .s2-status-pill {
+      display: flex; align-items: center; gap: 6px;
+      font-family: inherit; font-size: 12px; font-weight: 500;
+      color: var(--muted);
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 20px; padding: 4px 12px;
+      transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease;
+    }
+    .s2-status-pill.live  { color: var(--red);   border-color: rgba(255,59,48,0.25);  background: rgba(255,59,48,0.06); }
+    .s2-status-pill.ready { color: var(--green);  border-color: rgba(52,199,89,0.25);  background: rgba(52,199,89,0.06); }
+
+    .s2-status-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%; background: var(--muted-3);
+      flex-shrink: 0; transition: background 0.25s ease;
+    }
+    .s2-status-pill.live .s2-status-dot  { background: var(--red);   animation: blink-dot 1.2s ease-in-out infinite; }
+    .s2-status-pill.ready .s2-status-dot { background: var(--green); }
+
+    @keyframes blink-dot {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.2; }
+    }
+
+    /* Note body */
+    .s2-note-body {
+      flex: 1;
+      padding: 28px;
+      font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 13px; line-height: 1.8;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-y: auto;
+      border-left: 3px solid transparent;
+      transition: background 0.3s ease, border-color 0.3s ease;
+    }
+    .s2-note-body::-webkit-scrollbar { width: 4px; }
+    .s2-note-body::-webkit-scrollbar-track { background: transparent; }
+    .s2-note-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .s2-note-body[contenteditable="true"] {
+      outline: none;
+      background: #FFFEF5;
+      border-left-color: var(--blue);
+    }
+    .s2-note-placeholder { color: var(--muted-3); font-size: 13px; font-family: inherit; white-space: normal; line-height: 1.6; }
+
+    .s2-cursor { color: var(--blue); animation: cur-blink 0.9s step-end infinite; }
+    @keyframes cur-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+    /* Skeleton loader */
+    .note-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 28px; }
+    .note-skeleton-line {
+      height: 12px; border-radius: 6px;
+      background: linear-gradient(90deg, var(--bg) 0%, var(--border) 40%, var(--bg) 80%);
+      background-size: 400% 100%;
+      animation: skeleton-sweep 1.4s ease infinite;
+    }
+    .note-skeleton-line:nth-child(2) { width: 88%; animation-delay: 0.1s; }
+    .note-skeleton-line:nth-child(3) { width: 72%; animation-delay: 0.2s; }
+    .note-skeleton-line:nth-child(4) { width: 95%; animation-delay: 0.05s; }
+    .note-skeleton-line:nth-child(5) { width: 60%; animation-delay: 0.15s; }
+    @keyframes skeleton-sweep {
+      0%   { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    /* Mobile: stack columns */
+    @media (max-width: 768px) {
+      #screen-consult { padding: 0; max-width: 100%; }
+      .s2-card { flex-direction: column; border-radius: 0; min-height: unset; }
+      .s2-left { width: 100%; border-right: none; border-bottom: 1px solid var(--border); overflow-y: visible; }
+      .s2-right { width: 100%; min-height: 420px; }
+    }
+
+    /* ════════════════════════════════════
+       SCREEN 3 — SEND / EXPORT
+       ════════════════════════════════════ */
+    .send-action-btn {
+      width: 100%;
+      display: flex; align-items: center; gap: 14px;
+      padding: 14px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      cursor: pointer; text-align: left; font-family: inherit;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .send-action-btn:hover  { background: var(--bg); }
+    .send-action-btn:active { transform: scale(0.985); }
+
+    .send-action-icon {
+      width: 40px; height: 40px;
+      border-radius: var(--radius-sm);
+      background: var(--blue-tint);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .send-action-icon--dual {
+      width: auto; min-width: 40px;
+      padding: 0 8px; gap: 4px;
+    }
+    .send-action-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .send-action-title { font-size: 15px; font-weight: 500; color: var(--text); }
+    .send-action-sub   { font-size: 12px; color: var(--muted); }
+
+    .btn-back-outline {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      width: 100%; height: 44px;
+      background: var(--surface);
+      border: 0.5px solid var(--blue);
+      border-radius: var(--radius-md);
+      font-family: inherit; font-size: 14px; font-weight: 500;
+      color: var(--blue);
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .btn-back-outline:hover  { background: #F0F6FF; }
+    .btn-back-outline:active { transform: scale(0.97); }
+
+    /* ════════════════════════════════════
+       SCREEN 0 — HOMEPAGE (full-page)
+       ════════════════════════════════════ */
+    #screen-home { max-width: 100%; padding: 0; }
+    #screen-home.active {
+      display: flex; flex-direction: column;
+      min-height: 100vh;
+      background: var(--bg);
+    }
+
+    /* Nav */
+    .home-nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 40px;
+      background: rgba(255,255,255,0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 0.5px solid var(--border);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .home-nav-wordmark {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 16px; font-weight: 700; letter-spacing: -0.2px;
+      color: var(--blue);
+    }
+    .home-nav-right { display: flex; align-items: center; gap: 12px; }
+    .home-nav-badge {
+      font-size: 11px; font-weight: 500;
+      color: var(--muted); background: var(--bg);
+      border-radius: 20px; padding: 4px 12px;
+    }
+    .home-nav-cta {
+      font-family: inherit; font-size: 13px; font-weight: 600;
+      color: var(--surface); background: var(--blue);
+      border: none; border-radius: var(--radius-sm);
+      padding: 7px 16px; cursor: pointer;
+      transition: opacity var(--transition);
+    }
+    .home-nav-cta:hover { opacity: 0.88; }
+    @media (max-width: 480px) { .home-nav-badge { display: none; } }
+
+    /* Hero */
+    .home-hero {
+      flex: 1;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      text-align: center;
+      padding: 72px 24px 56px;
+      background:
+        radial-gradient(ellipse 900px 520px at 50% 40%,
+          rgba(0,122,255,0.06) 0%,
+          rgba(0,122,255,0.01) 55%,
+          transparent 100%),
+        var(--bg);
+    }
+
+    .home-badge {
+      display: inline-flex; align-items: center; gap: 7px;
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--blue);
+      background: var(--blue-tint);
+      border: 1px solid rgba(0,122,255,0.18);
+      border-radius: 20px; padding: 6px 14px;
+      margin-bottom: 28px;
+    }
+    .home-badge-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--blue);
+      animation: blink-dot 2s ease-in-out infinite;
+    }
+
+    .home-headline {
+      font-size: clamp(36px, 6vw, 56px);
+      font-weight: 700; letter-spacing: -1.5px;
+      color: var(--text); line-height: 1.1;
+      margin-bottom: 18px; max-width: 640px;
+    }
+    .home-headline span { color: var(--blue); }
+
+    .home-sub {
+      font-size: 17px; color: var(--text-3); line-height: 1.65;
+      max-width: 520px; margin: 0 auto 40px;
+    }
+
+    .home-cta {
+      display: inline-block; min-width: 240px;
+      padding: 0 36px; height: 56px;
+      background: var(--blue); color: var(--surface);
+      border: none; border-radius: 16px;
+      font-size: 17px; font-weight: 600; font-family: inherit;
+      cursor: pointer; letter-spacing: -0.2px; margin-bottom: 18px;
+      transition: opacity var(--transition), transform 0.15s ease;
+    }
+    .home-cta:hover  { opacity: 0.9; }
+    .home-cta:active { transform: scale(0.97); opacity: 0.85; }
+
+    .home-trust { font-size: 12px; color: var(--muted-2); letter-spacing: 0.03em; }
+
+    /* Preview card */
+    .home-preview-wrap {
+      width: 100%; max-width: 480px; margin: 52px auto 0;
+      animation: preview-float 5s ease-in-out infinite;
+      will-change: transform;
+    }
+    @keyframes preview-float {
+      0%, 100% { transform: translateY(0);  }
+      50%       { transform: translateY(-8px); }
+    }
+
+    .home-preview {
+      background: var(--surface);
+      border: 0.5px solid var(--border);
+      border-radius: var(--radius-lg); overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+    .home-preview-bar {
+      background: var(--surface); border-bottom: 1px solid var(--border-2);
+      padding: 12px 18px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .home-preview-label {
+      font-size: 10px; font-weight: 600;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--muted);
+    }
+    .home-preview-pill {
+      display: flex; align-items: center; gap: 5px;
+      font-size: 10px; font-weight: 600;
+      color: var(--green);
+      background: rgba(52,199,89,0.08);
+      border: 1px solid rgba(52,199,89,0.25);
+      border-radius: 20px; padding: 3px 10px;
+    }
+    .home-preview-dot {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: var(--green);
+      animation: blink-dot 1.4s ease-in-out infinite;
+    }
+    .home-preview-note {
+      padding: 18px 20px;
+      font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 12px; line-height: 1.75; color: var(--text-2);
+      white-space: pre; background: var(--bg-card);
+    }
+    .home-preview-note .pn-dim  { color: var(--muted-3); }
+    .home-preview-note .pn-blue { color: var(--blue); font-weight: 600; }
+
+    /* How It Works */
+    .home-steps-section {
+      background: var(--surface);
+      border-top: 0.5px solid var(--border);
+      padding: 56px 40px;
+    }
+    .home-steps-inner { max-width: 840px; margin: 0 auto; }
+    .home-steps-grid {
+      display: flex; align-items: flex-start;
+      justify-content: center; gap: 0;
+    }
+    .home-step-item {
+      display: flex; flex-direction: column;
+      align-items: center; text-align: center;
+      flex: 1; max-width: 220px; gap: 10px;
+    }
+    .home-step-number {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+      color: var(--blue); background: var(--blue-tint);
+      border-radius: 20px; padding: 3px 10px;
+    }
+    .home-step-icon {
+      width: 56px; height: 56px;
+      border-radius: 16px;
+      background: var(--blue-tint);
+      border: 1px solid rgba(0,122,255,0.15);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .home-step-icon svg { width: 24px; height: 24px; }
+    .home-step-item strong { font-size: 14px; font-weight: 600; color: var(--text); }
+    .home-step-item span   { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .home-step-connector {
+      flex-shrink: 0; width: 60px; height: 0;
+      border-top: 1.5px dashed rgba(0,122,255,0.3);
+      margin-top: 46px; align-self: flex-start;
+    }
+
+    /* Features section */
+    .home-features-section {
+      background: linear-gradient(180deg, var(--surface) 0%, #FAFAFE 100%);
+      border-top: 0.5px solid var(--border);
+      padding: 56px 40px;
+    }
+    .home-features-inner { max-width: 960px; margin: 0 auto; }
+    .home-features-title {
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--muted); text-align: center; margin-bottom: 8px;
+    }
+    .home-features-heading {
+      font-size: clamp(22px, 3vw, 30px);
+      font-weight: 700; letter-spacing: -0.5px;
+      color: var(--text); text-align: center; margin-bottom: 36px;
+    }
+    .home-feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .home-feature-item {
+      display: flex; flex-direction: column; gap: 12px;
+      padding: 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-2);
+      border-radius: var(--radius-lg);
+      transition: box-shadow var(--transition);
+    }
+    .home-feature-item:hover { box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
+    .home-feature-icon {
+      width: 40px; height: 40px; border-radius: var(--radius-sm);
+      background: rgba(0,122,255,0.09);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .home-feature-icon svg { width: 20px; height: 20px; }
+    .home-feature-text strong { display: block; font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+    .home-feature-text span   { font-size: 13px; color: var(--muted); line-height: 1.45; }
+
+    /* Footer */
+    .home-footer {
+      padding: 20px 40px;
+      border-top: 0.5px solid var(--border);
+      background: var(--surface);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .home-footer-text { font-size: 12px; color: var(--muted-3); }
+    .home-footer-links { display: flex; gap: 18px; }
+    .home-footer-links a { font-size: 12px; color: var(--muted); text-decoration: none; }
+    .home-footer-links a:hover { color: var(--blue); }
+
+    /* Responsive homepage */
+    @media (max-width: 700px) {
+      .home-feature-grid { grid-template-columns: 1fr 1fr; }
+      .home-nav { padding: 16px 20px; }
+      .home-hero { padding: 52px 20px 40px; }
+      .home-features-section, .home-steps-section { padding: 40px 20px; }
+      .home-steps-grid { flex-direction: column; align-items: center; }
+      .home-step-connector {
+        width: 0; height: 32px; margin-top: 0;
+        border-top: none;
+        border-left: 1.5px dashed rgba(0,122,255,0.3);
+        align-self: center;
+      }
+      .home-footer { padding: 16px 20px; }
+    }
+
+    /* ════════════════════════════════════
+       SCREEN AUTH — LOGIN / SIGNUP
+       ════════════════════════════════════ */
+    .auth-heading {
+      font-size: 22px; font-weight: 700; letter-spacing: -0.3px;
+      color: var(--text); margin-bottom: 6px;
+    }
+    .auth-sub {
+      font-size: 14px; color: var(--muted); margin-bottom: 24px; line-height: 1.5;
+    }
+    .auth-btn {
+      width: 100%; height: 52px;
+      display: flex; align-items: center; gap: 12px;
+      padding: 0 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-family: inherit; font-size: 15px; font-weight: 500;
+      color: var(--text);
+      cursor: pointer; text-align: left;
+      transition: background var(--transition), border-color var(--transition), transform 0.12s ease;
+      margin-bottom: 10px;
+    }
+    .auth-btn:hover  { background: var(--bg); border-color: var(--muted-3); }
+    .auth-btn:active { transform: scale(0.98); }
+
+    .auth-btn-icon {
+      width: 36px; height: 36px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .auth-btn--apple .auth-btn-icon { background: #000; }
+    .auth-btn-label { flex: 1; text-align: center; }
+
+    .auth-or {
+      display: flex; align-items: center; gap: 12px;
+      margin: 6px 0 16px;
+      font-size: 12px; color: var(--muted-3);
+    }
+    .auth-or::before, .auth-or::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    .auth-phone-wrap { display: none; margin-top: 10px; }
+    .auth-phone-wrap.visible { display: block; }
+
+    .auth-back-link {
+      display: block; text-align: center; margin-top: 16px;
+      font-size: 13px; color: var(--blue);
+      background: none; border: none; cursor: pointer;
+      font-family: inherit;
+      transition: opacity var(--transition);
+    }
+    .auth-back-link:hover { opacity: 0.7; }
+
+    .auth-terms {
+      font-size: 11px; color: var(--muted-3); text-align: center;
+      margin-top: 20px; line-height: 1.6;
+    }
+    .auth-terms a { color: var(--muted); text-decoration: none; }
+    .auth-terms a:hover { color: var(--blue); }
+
+    /* ════════════════════════════════════
+       PRINT STYLESHEET
+       ════════════════════════════════════ */
+    @media print {
+      body * { visibility: hidden; }
+      #note-output, #note-output * { visibility: visible; }
+      #note-output {
+        position: fixed; top: 0; left: 0;
+        width: 100%;
+        font-family: 'Courier New', monospace;
+        font-size: 11pt; line-height: 1.7;
+        color: #000; background: #fff;
+        padding: 24pt 32pt;
+        white-space: pre-wrap; word-break: break-word;
+        border: none; border-left: none !important;
+        overflow: visible !important;
+      }
+      #note-output::before {
+        content: "ENT Scribe — Clinical Note";
+        display: block;
+        font-family: Arial, sans-serif;
+        font-size: 9pt; color: #666;
+        border-bottom: 0.5pt solid #ccc;
+        padding-bottom: 6pt; margin-bottom: 14pt;
+        visibility: visible;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══ Screen 0: Homepage ══ -->
+  <div class="screen active" id="screen-home">
+
+    <nav class="home-nav">
+      <div class="home-nav-wordmark">
+        <span class="wordmark-icon">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z" fill="#fff"/>
+          </svg>
+        </span>
+        ENT Scribe
+      </div>
+      <div class="home-nav-right">
+        <span class="home-nav-badge">For ENT Clinicians</span>
+        <button class="home-nav-cta" onclick="goToIntake()">Get Started</button>
+      </div>
+    </nav>
+
+    <section class="home-hero">
+      <div class="home-badge">
+        <span class="home-badge-dot"></span>
+        AI-Powered · Real-Time
+      </div>
+      <h1 class="home-headline">The ambient scribe<br>built for <span>ENT</span></h1>
+      <p class="home-sub">Record consultations, auto-generate structured clinical notes with ICD-10 codes, and send them directly to patients — in seconds.</p>
+      <button class="home-cta" onclick="goToIntake()">Begin Consultation</button>
+      <div class="home-trust">Claude AI &nbsp;·&nbsp; DPDP ready &nbsp;·&nbsp; No data stored</div>
+
+      <div class="home-preview-wrap">
+        <div class="home-preview">
+          <div class="home-preview-bar">
+            <span class="home-preview-label">Clinical Note</span>
+            <span class="home-preview-pill"><span class="home-preview-dot"></span>Generating…</span>
+          </div>
+          <div class="home-preview-note"><span class="pn-dim">─────────────────────────────────</span>
+<span class="pn-blue">PATIENT:</span> Riya Sharma · 34Y · Female
+<span class="pn-blue">DATE:</span> 11 APR 2026  <span class="pn-blue">TIME:</span> 10:42
+<span class="pn-dim">─────────────────────────────────</span>
+<span class="pn-blue">PRIMARY DIAGNOSIS</span>
+Chronic Rhinosinusitis
+ICD-10: [J32.9]<span style="color:#007AFF;animation:cur-blink 0.9s step-end infinite">█</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works -->
+    <section class="home-steps-section">
+      <div class="home-steps-inner">
+        <div class="home-features-title">Workflow</div>
+        <div class="home-features-heading">Three steps. Seconds.</div>
+        <div class="home-steps-grid">
+
+          <div class="home-step-item">
+            <div class="home-step-number">01</div>
+            <div class="home-step-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="8" r="4" stroke="#007AFF" stroke-width="1.6"/>
+                <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <strong>Enter Patient Details</strong>
+            <span>Name, age, gender and contact info in one quick form.</span>
+          </div>
+
+          <div class="home-step-connector"></div>
+
+          <div class="home-step-item">
+            <div class="home-step-number">02</div>
+            <div class="home-step-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z" stroke="#007AFF" stroke-width="1.6"/>
+                <path d="M5 11a7 7 0 0 0 14 0" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+                <path d="M12 18v3" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <strong>Record the Consultation</strong>
+            <span>Tap record. Speak naturally. ENT Scribe captures the session live.</span>
+          </div>
+
+          <div class="home-step-connector"></div>
+
+          <div class="home-step-item">
+            <div class="home-step-number">03</div>
+            <div class="home-step-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M22 2L11 13" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M22 2L15 22l-4-9-9-4 20-7z" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <strong>Generate &amp; Send</strong>
+            <span>One tap generates the structured note. Send to patient via WhatsApp or email.</span>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <section class="home-features-section">
+      <div class="home-features-inner">
+        <div class="home-features-title">Everything you need</div>
+        <div class="home-features-heading">Built for the busy ENT clinic</div>
+        <div class="home-feature-grid">
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z" stroke="#007AFF" stroke-width="1.6"/>
+                <path d="M5 11a7 7 0 0 0 14 0" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+                <path d="M12 18v3" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Live Recording</strong>
+              <span>Ambient capture during the consult — just speak naturally</span>
+            </div>
+          </div>
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="4" width="18" height="16" rx="2" stroke="#007AFF" stroke-width="1.6"/>
+                <path d="M7 9h10M7 13h7" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Structured Notes</strong>
+              <span>Auto-formatted clinical notes with ICD-10 codes</span>
+            </div>
+          </div>
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke="#007AFF" stroke-width="1.6" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Send to Patient</strong>
+              <span>Share via WhatsApp or email in one tap</span>
+            </div>
+          </div>
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 3v13M7 11l5 5 5-5" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M4 20h16" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Download &amp; Edit</strong>
+              <span>Edit notes inline and export as .txt</span>
+            </div>
+          </div>
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="#007AFF" stroke-width="1.6"/>
+                <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="#007AFF" stroke-width="1.6"/>
+                <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="#007AFF" stroke-width="1.6"/>
+                <path d="M14 17.5h7M17.5 14v7" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Clinical Images</strong>
+              <span>Attach otoscope, endoscope images &amp; video</span>
+            </div>
+          </div>
+
+          <div class="home-feature-item">
+            <div class="home-feature-icon">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="#007AFF" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M9 12l2 2 4-4" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+            <div class="home-feature-text">
+              <strong>Private &amp; Secure</strong>
+              <span>DPDP ready. No patient data stored</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <footer class="home-footer">
+      <span class="home-footer-text">© 2026 ENT Scribe</span>
+      <div class="home-footer-links">
+        <a href="#">Privacy</a>
+        <a href="#">Terms</a>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- ══ Screen Auth: Login/Signup ══ -->
+  <div class="screen" id="screen-auth">
+    <div class="card">
+      <div class="card-section">
+
+        <div class="step-bar">
+          <div class="step-dot active"></div>
+          <div class="step-connector"></div>
+          <div class="step-dot"></div>
+          <div class="step-connector"></div>
+          <div class="step-dot"></div>
+          <div class="step-connector"></div>
+          <div class="step-dot"></div>
+        </div>
+
+        <div class="wordmark">
+          <span class="wordmark-icon">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+            </svg>
+          </span>
+          ENT Scribe
+        </div>
+
+        <div class="auth-heading">Sign in</div>
+        <div class="auth-sub">Continue to your ENT Scribe workspace.</div>
+
+        <!-- Google -->
+        <button class="auth-btn" id="google-btn" onclick="continueWithGoogle()">
+          <span class="auth-btn-icon">
+            <svg width="18" height="18" viewBox="0 0 18 18">
+              <path d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z" fill="#4285F4"/>
+              <path d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z" fill="#34A853"/>
+              <path d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z" fill="#FBBC05"/>
+              <path d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z" fill="#EA4335"/>
+            </svg>
+          </span>
+          <span class="auth-btn-label">Continue with Google</span>
+        </button>
+
+        <!-- Apple -->
+        <button class="auth-btn auth-btn--apple" id="apple-btn" onclick="continueWithApple()">
+          <span class="auth-btn-icon">
+            <svg width="16" height="20" viewBox="0 0 814 1000" fill="white">
+              <path d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76 0-103.7 40.8-165.9 40.8s-105-57.8-155.5-127.4C46 510.8 8.3 416.3 8.3 325.4c0-171.6 111.7-262.2 221.5-262.2 74.7 0 137.1 49 183.5 49s104.8-52.2 192.7-52.2zm-174-181.8c35.9-43.1 62.1-103.3 62.1-163.5 0-8.3-.7-16.7-2.1-23.7-58.7 2.2-127.8 39.1-170.5 88.1-33.1 37.5-61.3 97.2-61.3 157.4 0 9 1.4 18 2.1 20.8 3.5.6 9 1.4 14.4 1.4 53.2 0 120.9-35.5 155.3-80.5z"/>
+            </svg>
+          </span>
+          <span class="auth-btn-label">Continue with Apple</span>
+        </button>
+
+        <div class="auth-or">or</div>
+
+        <!-- Phone -->
+        <button class="auth-btn" id="auth-phone-btn" onclick="showPhoneInput()">
+          <span class="auth-btn-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.26 1.02l-2.2 2.2z" fill="#007AFF"/>
+            </svg>
+          </span>
+          <span class="auth-btn-label">Continue with Phone</span>
+        </button>
+
+        <div class="auth-phone-wrap" id="auth-phone-wrap">
+          <div class="field">
+            <label for="auth-phone-input">Phone Number</label>
+            <input type="tel" id="auth-phone-input" placeholder="+91 98765 43210" autocomplete="tel">
+          </div>
+          <div class="field" id="auth-otp-field" style="display:none">
+            <label for="auth-otp-input">One-Time Password</label>
+            <input type="number" id="auth-otp-input" placeholder="6-digit code">
+          </div>
+          <button class="btn-primary" id="auth-phone-cta" onclick="handlePhoneAuth()">Send OTP</button>
+        </div>
+
+        <button class="auth-back-link" onclick="goToHome()">← Back to home</button>
+
+        <p class="auth-terms">By continuing you agree to our <a href="#">Terms of Service</a> and <a href="#">Privacy Policy</a></p>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ Screen 1: Intake ══ -->
+  <div class="screen" id="screen-intake">
+    <div class="card">
+      <div class="card-section">
+
+        <div class="step-bar">
+          <div class="step-dot done"></div>
+          <div class="step-connector done"></div>
+          <div class="step-dot active"></div>
+          <div class="step-connector"></div>
+          <div class="step-dot"></div>
+          <div class="step-connector"></div>
+          <div class="step-dot"></div>
+        </div>
+
+        <button class="auth-back-link" onclick="goBackToAuth()" style="text-align:left;margin-bottom:14px">
+          <svg width="6" height="10" viewBox="0 0 6 10" fill="none" style="margin-right:4px;vertical-align:middle">
+            <path d="M5 1L1 5l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>Back
+        </button>
+
+        <div class="wordmark">
+          <span class="wordmark-icon">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+            </svg>
+          </span>
+          ENT Scribe
+        </div>
+
+        <div class="field">
+          <label for="patient-name">Patient Name</label>
+          <input type="text" id="patient-name" placeholder="Full name" autocomplete="off">
+          <span class="field-error" id="err-name">Please enter the patient name</span>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="patient-age">Age</label>
+            <input type="number" id="patient-age" placeholder="Years" min="0" max="120">
+            <span class="field-error" id="err-age">Age is required</span>
+          </div>
+          <div class="field">
+            <label for="patient-gender">Gender</label>
+            <select id="patient-gender">
+              <option value="" disabled selected>Select</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
+            <span class="field-error" id="err-gender">Please select a gender</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="patient-phone">WhatsApp / Phone</label>
+          <input type="tel" id="patient-phone" placeholder="+91 98765 43210" autocomplete="off">
+        </div>
+
+        <div class="field">
+          <label for="patient-email">Email <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:10px;color:var(--muted-3)">optional</span></label>
+          <input type="email" id="patient-email" placeholder="patient@example.com" autocomplete="off">
+        </div>
+
+        <button class="btn-primary" onclick="startConsultation()">Start Consultation</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ Screen 2: Consultation ══ -->
+  <div class="screen" id="screen-consult">
+    <div class="s2-card">
+
+      <!-- LEFT COLUMN -->
+      <div class="s2-left">
+
+        <div class="s2-section">
+          <div class="step-bar">
+            <div class="step-dot done"></div>
+            <div class="step-connector done"></div>
+            <div class="step-dot done"></div>
+            <div class="step-connector done"></div>
+            <div class="step-dot active"></div>
+            <div class="step-connector"></div>
+            <div class="step-dot"></div>
+          </div>
+          <button class="s2-back-btn" onclick="goBack()">
+            <svg width="6" height="10" viewBox="0 0 6 10" fill="none">
+              <path d="M5 1L1 5l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Patients
+          </button>
+          <div class="s2-patient-name" id="display-name"></div>
+          <div class="s2-chips">
+            <span class="s2-chip" id="display-age-chip"></span>
+            <span class="s2-chip" id="display-gender-chip"></span>
+          </div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <div class="s2-section">
+          <label class="s2-toggle-row">
+            <span class="s2-toggle-text">Patient has been informed that this consultation will be transcribed for generating a clinical note.</span>
+            <span class="s2-toggle-switch">
+              <input type="checkbox" id="consent-check" onchange="updateRecordButton()">
+              <span class="s2-toggle-track"></span>
+              <span class="s2-toggle-thumb"></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <div class="s2-section">
+          <div class="rec-wrap">
+            <button class="rec-circle" id="btn-record" onclick="toggleRecording()">
+              <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+              </svg>
+            </button>
+            <span class="rec-status-label" id="rec-label">Record</span>
+          </div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <div class="s2-section">
+          <div class="s2-label" style="margin-bottom:12px">Clinical Media</div>
+          <div class="img-slots">
+
+            <div class="img-slot" id="slot-0">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(0, this)">
+              <span class="img-slot-inner">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span class="img-slot-label">Add</span>
+              </span>
+              <img id="img-0" alt="">
+              <video id="vid-0" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-0"></span>
+              <button class="img-delete" onclick="removeMedia(0)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+            <div class="img-slot" id="slot-1">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(1, this)">
+              <span class="img-slot-inner">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span class="img-slot-label">Add</span>
+              </span>
+              <img id="img-1" alt="">
+              <video id="vid-1" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-1"></span>
+              <button class="img-delete" onclick="removeMedia(1)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+            <div class="img-slot" id="slot-2">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(2, this)">
+              <span class="img-slot-inner">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span class="img-slot-label">Add</span>
+              </span>
+              <img id="img-2" alt="">
+              <video id="vid-2" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-2"></span>
+              <button class="img-delete" onclick="removeMedia(2)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+          </div>
+          <div class="img-hint">Tap to add otoscope, endoscope, images or video clips</div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <div class="s2-section" style="flex:1">
+
+          <div class="s2-diag-field">
+            <div class="s2-label">
+              Primary Diagnosis
+              <span class="s2-icd-badge" id="icd-badge"></span>
+            </div>
+            <select class="s2-select" id="primary-diag" onchange="onDiagChange()">
+              <option value="" data-icd="">Select diagnosis…</option>
+              <option value="Acute Otitis Media"                   data-icd="H66.0">Acute Otitis Media (H66.0)</option>
+              <option value="Chronic Otitis Media"                 data-icd="H66.3">Chronic Otitis Media (H66.3)</option>
+              <option value="Otitis Externa"                       data-icd="H60.9">Otitis Externa (H60.9)</option>
+              <option value="Eustachian Tube Dysfunction"          data-icd="H68.0">Eustachian Tube Dysfunction (H68.0)</option>
+              <option value="Sensorineural Hearing Loss"           data-icd="H90.3">Sensorineural Hearing Loss (H90.3)</option>
+              <option value="Allergic Rhinitis"                    data-icd="J30.9">Allergic Rhinitis (J30.9)</option>
+              <option value="Chronic Rhinosinusitis"               data-icd="J32.9">Chronic Rhinosinusitis (J32.9)</option>
+              <option value="Acute Rhinosinusitis"                 data-icd="J01.90">Acute Rhinosinusitis (J01.90)</option>
+              <option value="Deviated Nasal Septum"                data-icd="J34.2">Deviated Nasal Septum (J34.2)</option>
+              <option value="Nasal Polyps"                         data-icd="J33.0">Nasal Polyps (J33.0)</option>
+              <option value="Acute Tonsillitis"                    data-icd="J03.90">Acute Tonsillitis (J03.90)</option>
+              <option value="Chronic Tonsillitis"                  data-icd="J35.0">Chronic Tonsillitis (J35.0)</option>
+              <option value="Adenoid Hypertrophy"                  data-icd="J35.2">Adenoid Hypertrophy (J35.2)</option>
+              <option value="Laryngopharyngeal Reflux"             data-icd="J21.9">Laryngopharyngeal Reflux (J21.9)</option>
+              <option value="Benign Paroxysmal Positional Vertigo" data-icd="H81.1">Benign Paroxysmal Positional Vertigo (H81.1)</option>
+            </select>
+          </div>
+
+          <div class="s2-diag-field">
+            <div class="s2-label">
+              Secondary Diagnosis
+              <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:11px;color:var(--muted-3)">optional</span>
+            </div>
+            <input type="text" class="s2-input" id="secondary-diag" placeholder="Free text…" autocomplete="off">
+          </div>
+
+          <div class="s2-diag-field">
+            <div class="s2-label">Clinical Notes</div>
+            <textarea class="s2-textarea-input" id="clinical-notes" rows="3" placeholder="Additional observations…"></textarea>
+          </div>
+
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <div class="s2-section">
+          <button class="s2-generate-btn" onclick="generateSummary()">Generate Clinical Summary</button>
+        </div>
+
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div class="s2-right">
+
+        <div class="s2-note-header">
+          <span class="s2-note-label">Clinical Note</span>
+          <span class="s2-status-pill" id="status-pill">
+            <span class="s2-status-dot" id="status-dot"></span>
+            <span id="status-pill-text">Idle</span>
+          </span>
+        </div>
+
+        <div class="s2-note-body" id="note-output" contenteditable="false" spellcheck="false">
+          <span class="s2-note-placeholder">Note will populate here after recording and generating summary…</span>
+        </div>
+
+        <div class="note-actions" id="note-actions">
+          <button class="note-action-btn" id="copy-btn" onclick="copyNote()">
+            <span id="copy-btn-label">Copy Note</span>
+          </button>
+          <button class="note-action-btn note-action-btn--primary" onclick="goToSend()">Send Note</button>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══ Screen 3: Send / Export ══ -->
+  <div class="screen" id="screen-send">
+    <div class="card">
+
+      <div class="card-section">
+        <div class="wordmark">
+          <span class="wordmark-icon">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+            </svg>
+          </span>
+          ENT Scribe
+        </div>
+        <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:4px">Send Clinical Note</div>
+        <div style="font-size:13px;color:var(--muted)" id="send-patient-line"></div>
+      </div>
+
+      <div class="card-section">
+        <button class="send-action-btn" id="btn-whatsapp-email" onclick="sendWhatsAppEmail()">
+          <span class="send-action-icon send-action-icon--dual">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z" fill="#25D366"/>
+              <path d="M12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2 22l4.985-1.406A9.954 9.954 0 0012 22c5.523 0 10-4.477 10-10S17.523 2 12 2z" stroke="#25D366" stroke-width="1.4" fill="none"/>
+            </svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" stroke="#007AFF" stroke-width="1.6"/>
+              <path d="M2 6l10 7 10-7" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="send-action-text">
+            <span class="send-action-title">Send via WhatsApp &amp; Email</span>
+            <span class="send-action-sub" id="send-contact-hint"></span>
+          </span>
+          <svg width="7" height="12" viewBox="0 0 7 12" fill="none" style="flex-shrink:0">
+            <path d="M1 1l5 5-5 5" stroke="#C7C7CC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="card-section">
+        <button class="send-action-btn" onclick="downloadNote()">
+          <span class="send-action-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M12 3v13M7 11l5 5 5-5" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M4 20h16" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="send-action-text">
+            <span class="send-action-title">Download Note</span>
+            <span class="send-action-sub">Save as .txt file</span>
+          </span>
+          <svg width="7" height="12" viewBox="0 0 7 12" fill="none" style="flex-shrink:0">
+            <path d="M1 1l5 5-5 5" stroke="#C7C7CC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="card-section">
+        <button class="send-action-btn" onclick="window.print()">
+          <span class="send-action-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M6 9V3h12v6" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              <rect x="2" y="9" width="20" height="10" rx="2" stroke="#007AFF" stroke-width="1.6"/>
+              <path d="M6 19v-5h12v5" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="send-action-text">
+            <span class="send-action-title">Print Note</span>
+            <span class="send-action-sub">Formatted for A4 / Letter</span>
+          </span>
+          <svg width="7" height="12" viewBox="0 0 7 12" fill="none" style="flex-shrink:0">
+            <path d="M1 1l5 5-5 5" stroke="#C7C7CC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="card-section">
+        <button class="send-action-btn" onclick="newPatient()">
+          <span class="send-action-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="8" r="4" stroke="#007AFF" stroke-width="1.6"/>
+              <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" stroke="#007AFF" stroke-width="1.6" stroke-linecap="round"/>
+              <path d="M19 3v6M16 6h6" stroke="#34C759" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="send-action-text">
+            <span class="send-action-title">New Patient</span>
+            <span class="send-action-sub">Clear all and start fresh</span>
+          </span>
+          <svg width="7" height="12" viewBox="0 0 7 12" fill="none" style="flex-shrink:0">
+            <path d="M1 1l5 5-5 5" stroke="#C7C7CC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="card-section">
+        <button class="btn-back-outline" onclick="returnToConsult()">
+          <svg width="6" height="10" viewBox="0 0 6 10" fill="none">
+            <path d="M5 1L1 5l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Back to Consultation
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    let isRecording   = false;
+    let isDone        = false;
+    let timerInterval = null;
+    let timerSeconds  = 0;
+    let typeTimer     = null;
+    let lastNoteText  = '';
+
+    // Each slot: null or { url, type: 'image'|'video' }
+    const mediaSlots = [null, null, null];
+
+    /* ── Navigation ── */
+
+    function goToIntake() {
+      document.getElementById('screen-home').classList.remove('active');
+      document.getElementById('screen-auth').classList.add('active');
+    }
+
+    function goToHome() {
+      ['screen-auth', 'screen-intake', 'screen-consult', 'screen-send'].forEach(function(id) {
+        document.getElementById(id).classList.remove('active');
+      });
+      document.getElementById('screen-home').classList.add('active');
+    }
+
+    function proceedToIntake() {
+      document.getElementById('screen-auth').classList.remove('active');
+      document.getElementById('screen-intake').classList.add('active');
+    }
+
+    /* ── OAuth credentials — fill these in ── */
+    var GOOGLE_CLIENT_ID = '';  // e.g. '123456789-abc.apps.googleusercontent.com'
+    var APPLE_SERVICE_ID = '';  // e.g. 'com.yourcompany.entscribe'
+
+    function continueWithGoogle() {
+      if (!GOOGLE_CLIENT_ID) {
+        showAuthError('google-btn', 'Add your Google Client ID to enable this.');
+        return;
+      }
+      if (!window.google || !window.google.accounts) {
+        showAuthError('google-btn', 'Google SDK still loading — try again in a moment.');
+        return;
+      }
+      var tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: 'email profile',
+        callback: function(response) {
+          if (response && !response.error) {
+            proceedToIntake();
+          } else {
+            showAuthError('google-btn', 'Google sign-in failed. Please try again.');
+          }
+        }
+      });
+      tokenClient.requestAccessToken({ prompt: 'select_account' });
+    }
+
+    function continueWithApple() {
+      if (!APPLE_SERVICE_ID) {
+        showAuthError('apple-btn', 'Add your Apple Service ID to enable this.');
+        return;
+      }
+      if (!window.AppleID) {
+        showAuthError('apple-btn', 'Apple SDK still loading — try again in a moment.');
+        return;
+      }
+      AppleID.auth.init({
+        clientId: APPLE_SERVICE_ID,
+        scope: 'name email',
+        redirectURI: window.location.origin + window.location.pathname,
+        usePopup: true
+      });
+      AppleID.auth.signIn()
+        .then(function() { proceedToIntake(); })
+        .catch(function(err) {
+          if (err && err.error !== 'popup_closed_by_user') {
+            showAuthError('apple-btn', 'Apple sign-in failed. Please try again.');
+          }
+        });
+    }
+
+    function showAuthError(btnId, msg) {
+      var existing = document.getElementById('auth-inline-error');
+      if (existing) existing.remove();
+      var el = document.createElement('p');
+      el.id = 'auth-inline-error';
+      el.style.cssText = 'font-size:12px;color:#FF3B30;text-align:center;margin-top:10px;animation:error-in 0.18s ease';
+      el.textContent = msg;
+      var btn = document.getElementById(btnId);
+      if (btn) btn.parentNode.insertBefore(el, btn.nextSibling);
+      setTimeout(function() { if (el.parentNode) el.remove(); }, 4000);
+    }
+
+    function showPhoneInput() {
+      const wrap = document.getElementById('auth-phone-wrap');
+      const btn  = document.getElementById('auth-phone-btn');
+      wrap.classList.add('visible');
+      btn.style.display = 'none';
+      document.getElementById('auth-phone-input').focus();
+    }
+
+    var otpSent = false;
+    function handlePhoneAuth() {
+      const phoneInput = document.getElementById('auth-phone-input');
+      const otpField   = document.getElementById('auth-otp-field');
+      const ctaBtn     = document.getElementById('auth-phone-cta');
+
+      if (!otpSent) {
+        if (!phoneInput.value.trim()) {
+          phoneInput.classList.add('invalid');
+          phoneInput.focus();
+          phoneInput.addEventListener('input', function clearErr() {
+            phoneInput.classList.remove('invalid');
+            phoneInput.removeEventListener('input', clearErr);
+          });
+          return;
+        }
+        // Show OTP field
+        otpSent = true;
+        otpField.style.display = 'block';
+        ctaBtn.textContent = 'Verify & Continue';
+        document.getElementById('auth-otp-input').focus();
+      } else {
+        // Verify OTP — for now just proceed (no real backend)
+        otpSent = false;
+        proceedToIntake();
+      }
+    }
+
+    function startConsultation() {
+      const nameEl   = document.getElementById('patient-name');
+      const ageEl    = document.getElementById('patient-age');
+      const genderEl = document.getElementById('patient-gender');
+
+      let valid = true;
+
+      function setError(inputEl, errId, show) {
+        const err = document.getElementById(errId);
+        inputEl.classList.toggle('invalid', show);
+        if (err) err.style.display = show ? 'block' : 'none';
+        if (show) valid = false;
+
+        // Clear error on next input
+        if (show) {
+          inputEl.addEventListener('input', function clearErr() {
+            inputEl.classList.remove('invalid');
+            if (err) err.style.display = 'none';
+            inputEl.removeEventListener('input', clearErr);
+          });
+        }
+      }
+
+      setError(nameEl,   'err-name',   !nameEl.value.trim());
+      setError(ageEl,    'err-age',    !ageEl.value.trim());
+      setError(genderEl, 'err-gender', !genderEl.value);
+
+      if (!valid) return;
+
+      document.getElementById('display-name').textContent        = nameEl.value.trim();
+      document.getElementById('display-age-chip').textContent    = ageEl.value.trim() + ' yrs';
+      document.getElementById('display-gender-chip').textContent = genderEl.value;
+
+      document.getElementById('screen-intake').classList.remove('active');
+      document.getElementById('screen-consult').classList.add('active');
+
+      resetScreen2();
+    }
+
+    function goBack() {
+      if (isRecording) stopRecording();
+      document.getElementById('screen-consult').classList.remove('active');
+      document.getElementById('screen-intake').classList.add('active');
+    }
+
+    function goBackToAuth() {
+      document.getElementById('screen-intake').classList.remove('active');
+      document.getElementById('screen-auth').classList.add('active');
+      // Reset phone auth state
+      otpSent = false;
+      document.getElementById('auth-phone-wrap').classList.remove('visible');
+      document.getElementById('auth-phone-btn').style.display = '';
+      document.getElementById('auth-otp-field').style.display = 'none';
+      document.getElementById('auth-phone-cta').textContent = 'Send OTP';
+      document.getElementById('auth-phone-input').value = '';
+      document.getElementById('auth-otp-input').value = '';
+    }
+
+    function goToSend() {
+      const name   = document.getElementById('display-name').textContent;
+      const age    = document.getElementById('display-age-chip').textContent;
+      const gender = document.getElementById('display-gender-chip').textContent;
+      document.getElementById('send-patient-line').textContent = name + ' · ' + age + ' · ' + gender;
+
+      const phone = document.getElementById('patient-phone').value.trim();
+      const email = document.getElementById('patient-email').value.trim();
+      const parts = [];
+      if (phone) parts.push(phone);
+      if (email) parts.push(email);
+      document.getElementById('send-contact-hint').textContent =
+        parts.length ? parts.join('  ·  ') : 'No contact details provided';
+
+      // Snapshot editable note text
+      lastNoteText = document.getElementById('note-output').innerText || lastNoteText;
+
+      document.getElementById('screen-consult').classList.remove('active');
+      document.getElementById('screen-send').classList.add('active');
+    }
+
+    function returnToConsult() {
+      document.getElementById('screen-send').classList.remove('active');
+      document.getElementById('screen-consult').classList.add('active');
+    }
+
+    function sendWhatsAppEmail() {
+      const phone = document.getElementById('patient-phone').value.trim();
+      const email = document.getElementById('patient-email').value.trim();
+      const text  = lastNoteText || 'Clinical note from ENT Scribe';
+
+      if (!phone && !email) {
+        alert('No phone number or email on file for this patient.\n\nPlease go back and add contact details on Screen 1.');
+        return;
+      }
+      if (phone) {
+        const cleaned = phone.replace(/\D/g, '');
+        window.open('https://wa.me/' + cleaned + '?text=' + encodeURIComponent(text), '_blank');
+      }
+      if (email) {
+        window.open('mailto:' + email + '?subject=' + encodeURIComponent('Clinical Note — ENT Scribe') + '&body=' + encodeURIComponent(text), '_blank');
+      }
+    }
+
+    function downloadNote() {
+      const text = lastNoteText || 'No note generated.';
+      const name = document.getElementById('display-name').textContent.replace(/\s+/g, '_') || 'patient';
+      const blob = new Blob([text], { type: 'text/plain' });
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href = url; a.download = 'ENTScribe_' + name + '.txt';
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(url);
+    }
+
+    function newPatient() {
+      document.getElementById('screen-consult').classList.remove('active');
+      document.getElementById('screen-send').classList.remove('active');
+      document.getElementById('screen-intake').classList.remove('active');
+      document.getElementById('screen-home').classList.add('active');
+      document.getElementById('patient-name').value   = '';
+      document.getElementById('patient-age').value    = '';
+      document.getElementById('patient-gender').value = '';
+      document.getElementById('patient-phone').value  = '';
+      document.getElementById('patient-email').value  = '';
+    }
+
+    function resetScreen2() {
+      isRecording = false; isDone = false;
+      clearInterval(timerInterval);
+      if (typeTimer) clearTimeout(typeTimer);
+      timerInterval = null; timerSeconds = 0;
+
+      document.getElementById('consent-check').checked = false;
+      document.getElementById('primary-diag').value = '';
+      document.getElementById('primary-diag').classList.remove('selected');
+      document.getElementById('icd-badge').textContent = '';
+      document.getElementById('icd-badge').classList.remove('visible');
+      document.getElementById('secondary-diag').value = '';
+      document.getElementById('clinical-notes').value = '';
+
+      [0, 1, 2].forEach(i => removeMedia(i));
+
+      lastNoteText = '';
+      document.getElementById('note-actions').classList.remove('visible');
+      const noteEl = document.getElementById('note-output');
+      noteEl.setAttribute('contenteditable', 'false');
+      setNoteOutput('<span class="s2-note-placeholder">Note will populate here after recording and generating summary…</span>');
+      updateStatusPill('idle');
+      updateRecordButton();
+    }
+
+    /* ── Recording ── */
+
+    function toggleRecording() {
+      if (!document.getElementById('consent-check').checked) return;
+      isRecording ? stopRecording() : startRecording();
+    }
+
+    function startRecording() {
+      isRecording = true; isDone = false; timerSeconds = 0;
+      timerInterval = setInterval(function () {
+        timerSeconds++;
+        if (isRecording) updateRecordButton();
+      }, 1000);
+      updateStatusPill('live');
+      updateRecordButton();
+    }
+
+    function stopRecording() {
+      isRecording = false; isDone = true;
+      clearInterval(timerInterval); timerInterval = null;
+      updateStatusPill('idle');
+      updateRecordButton();
+    }
+
+    function updateRecordButton() {
+      const btn       = document.getElementById('btn-record');
+      const label     = document.getElementById('rec-label');
+      const consented = document.getElementById('consent-check').checked;
+
+      btn.className   = 'rec-circle';
+      label.className = 'rec-status-label';
+
+      if (!consented) { label.textContent = 'Record'; return; }
+
+      if (isRecording) {
+        btn.classList.add('recording');
+        label.classList.add('recording');
+        const mm = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+        const ss = String(timerSeconds % 60).padStart(2, '0');
+        label.textContent = mm + ':' + ss;
+      } else if (isDone) {
+        btn.classList.add('done');
+        label.classList.add('done');
+        label.textContent = 'Complete';
+      } else {
+        btn.classList.add('ready');
+        label.classList.add('ready');
+        label.textContent = 'Record';
+      }
+    }
+
+    /* ── Clinical media ── */
+
+    function handleMediaUpload(index, input) {
+      const file = input.files[0];
+      if (!file) return;
+      if (mediaSlots[index]) URL.revokeObjectURL(mediaSlots[index].url);
+
+      const url     = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith('video/');
+      mediaSlots[index] = { url, type: isVideo ? 'video' : 'image' };
+
+      const imgEl = document.getElementById('img-' + index);
+      const vidEl = document.getElementById('vid-' + index);
+      const badge = document.getElementById('badge-' + index);
+      const slot  = document.getElementById('slot-' + index);
+
+      if (isVideo) {
+        imgEl.style.display = 'none';
+        vidEl.src = url; vidEl.style.display = 'block';
+        vidEl.play().catch(function(){});
+        badge.textContent = 'VIDEO';
+      } else {
+        vidEl.style.display = 'none'; vidEl.src = '';
+        imgEl.src = url; imgEl.style.display = 'block';
+        badge.textContent = 'IMG';
+      }
+      slot.classList.add('filled');
+      input.value = '';
+    }
+
+    function removeMedia(index) {
+      if (mediaSlots[index]) { URL.revokeObjectURL(mediaSlots[index].url); mediaSlots[index] = null; }
+      const imgEl = document.getElementById('img-' + index);
+      const vidEl = document.getElementById('vid-' + index);
+      const badge = document.getElementById('badge-' + index);
+      const slot  = document.getElementById('slot-' + index);
+      if (imgEl) { imgEl.src = ''; imgEl.style.display = ''; }
+      if (vidEl) { vidEl.pause(); vidEl.src = ''; vidEl.style.display = ''; }
+      if (badge) { badge.textContent = ''; }
+      if (slot)  { slot.classList.remove('filled'); }
+    }
+
+    /* ── Diagnosis ── */
+
+    function onDiagChange() {
+      const sel   = document.getElementById('primary-diag');
+      const badge = document.getElementById('icd-badge');
+      const opt   = sel.options[sel.selectedIndex];
+      const icd   = opt ? opt.getAttribute('data-icd') : '';
+      if (icd) {
+        sel.classList.add('selected');
+        badge.textContent = icd;
+        badge.classList.add('visible');
+      } else {
+        sel.classList.remove('selected');
+        badge.textContent = '';
+        badge.classList.remove('visible');
+      }
+    }
+
+    /* ── Status pill ── */
+
+    function updateStatusPill(state) {
+      const pill = document.getElementById('status-pill');
+      const text = document.getElementById('status-pill-text');
+      pill.className = 's2-status-pill';
+      if (state === 'live') {
+        pill.classList.add('live'); text.textContent = 'Live';
+      } else if (state === 'generating') {
+        pill.classList.add('live'); text.textContent = 'Generating…';
+      } else if (state === 'ready') {
+        pill.classList.add('ready'); text.textContent = '✓ Ready';
+      } else {
+        text.textContent = 'Idle';
+      }
+    }
+
+    /* ── Generate summary ── */
+
+    function generateSummary() {
+      const name      = document.getElementById('display-name').textContent;
+      const age       = document.getElementById('display-age-chip').textContent.replace(' yrs', '');
+      const gender    = document.getElementById('display-gender-chip').textContent;
+      const sel       = document.getElementById('primary-diag');
+      const opt       = sel.options[sel.selectedIndex];
+      const diagName  = opt && opt.value ? opt.value : '—';
+      const icdCode   = opt && opt.value ? opt.getAttribute('data-icd') : '—';
+      const secDiag   = document.getElementById('secondary-diag').value.trim();
+      const clinNotes = document.getElementById('clinical-notes').value.trim();
+
+      const now     = new Date();
+      const dateStr = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+      const timeStr = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+
+      const D = '─'.repeat(33);
+
+      const lines = [
+        D,
+        'PATIENT: ' + name + ' · ' + age + 'Y · ' + gender,
+        'DATE: ' + dateStr,
+        'TIME: ' + timeStr,
+        D, '',
+        'PRIMARY DIAGNOSIS',
+        diagName,
+        'ICD-10: [' + icdCode + ']',
+      ];
+
+      if (secDiag) { lines.push(''); lines.push('SECONDARY DIAGNOSIS'); lines.push(secDiag); }
+
+      lines.push(''); lines.push(D); lines.push('');
+      lines.push('CLINICAL NOTES');
+      lines.push(clinNotes || 'No additional notes recorded.');
+
+      lines.push(''); lines.push(D); lines.push('');
+      lines.push('IMAGES');
+
+      const imageCount = mediaSlots.filter(s => s && s.type === 'image').length;
+      const videoCount = mediaSlots.filter(s => s && s.type === 'video').length;
+      if (imageCount === 0 && videoCount === 0) {
+        lines.push('No images attached.');
+      } else {
+        if (imageCount > 0) lines.push(imageCount + ' clinical image' + (imageCount > 1 ? 's' : '') + ' attached');
+        if (videoCount > 0) lines.push(videoCount + ' video clip' + (videoCount > 1 ? 's' : '') + ' attached');
+      }
+
+      lines.push(''); lines.push(D);
+      lines.push('Generated by ENT Scribe');
+      lines.push(dateStr + ' · ' + timeStr);
+      lines.push(D);
+
+      lastNoteText = lines.join('\n');
+
+      // Hide actions and disable editing
+      document.getElementById('note-actions').classList.remove('visible');
+      const noteEl = document.getElementById('note-output');
+      noteEl.setAttribute('contenteditable', 'false');
+
+      // Show skeleton for 450ms then typewriter
+      noteEl.innerHTML = '<div class="note-skeleton">' +
+        '<div class="note-skeleton-line"></div>'.repeat(5) + '</div>';
+      updateStatusPill('generating');
+
+      setTimeout(function () {
+        typeNote(lastNoteText, function () {
+          updateStatusPill('ready');
+          document.getElementById('note-actions').classList.add('visible');
+          noteEl.setAttribute('contenteditable', 'true');
+        });
+      }, 450);
+    }
+
+    function typeNote(text, onDone) {
+      if (typeTimer) clearTimeout(typeTimer);
+      const output = document.getElementById('note-output');
+      const total  = text.length;
+      const delay  = Math.max(2, 1500 / total);
+      let i = 0;
+
+      function tick() {
+        i++;
+        output.innerHTML = escapeHtml(text.substring(0, i)) +
+          (i < total ? '<span class="s2-cursor">█</span>' : '');
+        if (i < total) {
+          typeTimer = setTimeout(tick, delay);
+        } else if (onDone) {
+          onDone();
+        }
+      }
+      tick();
+    }
+
+    /* ── Note actions ── */
+
+    function copyNote() {
+      const noteEl = document.getElementById('note-output');
+      const text   = noteEl.innerText || lastNoteText;
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(function () {
+        const label = document.getElementById('copy-btn-label');
+        label.innerHTML =
+          '<span class="copy-check">' +
+          '<svg width="13" height="10" viewBox="0 0 13 10" fill="none">' +
+          '<path d="M1 5l4 4L12 1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+          '</svg> Copied</span>';
+        setTimeout(function () { label.textContent = 'Copy Note'; }, 2200);
+      });
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function setNoteOutput(html) {
+      document.getElementById('note-output').innerHTML = html;
+    }
+  </script>
+</body>
+</html>

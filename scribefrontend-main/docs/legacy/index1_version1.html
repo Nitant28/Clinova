@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ENT Scribe v1</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #F2F2F7;
+      color: #1C1C1E;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    /* ════════════════════════════════════
+       SHARED
+       ════════════════════════════════════ */
+
+    .screen {
+      display: none;
+      width: 100%;
+      max-width: 480px;
+      padding: 20px 16px;
+    }
+
+    .screen.active { display: block; }
+
+    /* ════════════════════════════════════
+       SCREEN 1 — LIGHT APPLE INTAKE
+       ════════════════════════════════════ */
+
+    .card {
+      position: relative;
+      background: #FFFFFF;
+      border-radius: 16px;
+      border: 0.5px solid #E5E5EA;
+      overflow: hidden;
+    }
+
+    .card-section { padding: 24px; }
+
+    .card-section + .card-section {
+      border-top: 1px solid #E5E5EA;
+    }
+
+    .wordmark {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      color: #007AFF;
+      margin-bottom: 24px;
+    }
+
+    .wordmark-icon {
+      width: 28px;
+      height: 28px;
+      background: #007AFF;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .wordmark-icon svg {
+      width: 16px;
+      height: 16px;
+      fill: #FFFFFF;
+    }
+
+    .field { margin-bottom: 8px; }
+    .field:last-of-type { margin-bottom: 0; }
+
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #8E8E93;
+      margin-bottom: 6px;
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      height: 44px;
+      padding: 0 14px;
+      background: #F2F2F7;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 10px;
+      font-size: 15px;
+      font-family: inherit;
+      color: #1C1C1E;
+      outline: none;
+      appearance: none;
+      transition: border-color 0.2s ease;
+    }
+
+    .field input::placeholder { color: #8E8E93; }
+
+    .field select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%238E8E93' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      padding-right: 36px;
+      cursor: pointer;
+    }
+
+    .field input:focus,
+    .field select:focus {
+      border-bottom-color: #007AFF;
+      border-radius: 10px 10px 0 0;
+    }
+
+    .btn-primary {
+      display: block;
+      width: 100%;
+      height: 50px;
+      background: #007AFF;
+      color: #FFFFFF;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: opacity 0.2s ease, transform 0.15s ease;
+    }
+
+    .btn-primary:hover  { opacity: 0.9; }
+    .btn-primary:active { transform: scale(0.97); opacity: 0.85; }
+
+    /* ════════════════════════════════════
+       SCREEN 2 — LIGHT APPLE CLINICAL
+       ════════════════════════════════════ */
+
+    #screen-consult {
+      max-width: 980px;
+    }
+
+    .s2-card {
+      display: flex;
+      background: #FFFFFF;
+      border-radius: 16px;
+      border: 0.5px solid #E5E5EA;
+      overflow: hidden;
+      min-height: 660px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.06);
+    }
+
+    /* ── Left column ── */
+    .s2-left {
+      width: 40%;
+      border-right: 1px solid #E5E5EA;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      background: #FFFFFF;
+    }
+
+    .s2-section { padding: 20px 24px; }
+
+    .s2-divider {
+      height: 1px;
+      background: #F2F2F7;
+      flex-shrink: 0;
+    }
+
+    /* Back */
+    .s2-back-btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: #007AFF;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 20px;
+      transition: opacity 0.2s ease;
+    }
+
+    .s2-back-btn:hover { opacity: 0.7; }
+
+    /* Patient */
+    .s2-patient-name {
+      font-size: 22px;
+      font-weight: 700;
+      color: #1C1C1E;
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+      margin-bottom: 10px;
+    }
+
+    .s2-chips {
+      display: flex;
+      gap: 6px;
+    }
+
+    .s2-chip {
+      font-size: 12px;
+      font-weight: 500;
+      color: #8E8E93;
+      background: #F2F2F7;
+      border-radius: 6px;
+      padding: 3px 10px;
+    }
+
+    /* Section label */
+    .s2-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #8E8E93;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Consent toggle */
+    .s2-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .s2-toggle-text {
+      font-size: 13px;
+      color: #3C3C43;
+      line-height: 1.5;
+      flex: 1;
+    }
+
+    .s2-toggle-switch {
+      position: relative;
+      width: 51px;
+      height: 31px;
+      flex-shrink: 0;
+    }
+
+    .s2-toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+
+    .s2-toggle-track {
+      position: absolute;
+      inset: 0;
+      background: #E9E9EA;
+      border-radius: 31px;
+      transition: background 0.25s ease;
+    }
+
+    .s2-toggle-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 27px;
+      height: 27px;
+      background: #FFFFFF;
+      border-radius: 50%;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.25);
+      transition: transform 0.25s ease;
+    }
+
+    .s2-toggle-switch input:checked ~ .s2-toggle-track {
+      background: #34C759;
+    }
+
+    .s2-toggle-switch input:checked ~ .s2-toggle-thumb {
+      transform: translateX(20px);
+    }
+
+    /* Recording circle */
+    .rec-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 0;
+    }
+
+    .rec-circle {
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      border: none;
+      background: #F2F2F7;
+      cursor: not-allowed;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.25s ease, transform 0.15s ease;
+    }
+
+    /* Two ripple rings for recording state */
+    .rec-circle::before,
+    .rec-circle::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .rec-circle::before {
+      inset: -10px;
+      border: 3px solid transparent;
+      transition: border-color 0.25s ease;
+    }
+
+    .rec-circle::after {
+      inset: -20px;
+      border: 2px solid transparent;
+      transition: border-color 0.25s ease;
+    }
+
+    .rec-circle.ready {
+      background: #007AFF;
+      cursor: pointer;
+    }
+
+    .rec-circle.ready::before { border-color: rgba(0,122,255,0.25); }
+    .rec-circle.ready:hover   { background: #0066DD; }
+    .rec-circle.ready:active  { transform: scale(0.93); }
+
+    .rec-circle.recording {
+      background: #34C759;
+      cursor: pointer;
+      animation: rec-glow 1.6s ease-in-out infinite;
+    }
+
+    .rec-circle.recording::before {
+      border-color: rgba(52,199,89,0.55);
+      animation: ring-inner 1.6s ease-in-out infinite;
+    }
+
+    .rec-circle.recording::after {
+      border-color: rgba(52,199,89,0.3);
+      animation: ring-outer 1.6s ease-in-out infinite 0.2s;
+    }
+
+    .rec-circle.done {
+      background: #FF3B30;
+      cursor: pointer;
+    }
+
+    .rec-circle.done::before { border-color: rgba(255,59,48,0.25); }
+    .rec-circle.done:hover   { background: #E0342A; }
+    .rec-circle.done:active  { transform: scale(0.93); }
+
+    @keyframes rec-glow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(52,199,89,0); }
+      50%       { box-shadow: 0 0 18px 4px rgba(52,199,89,0.38); }
+    }
+
+    @keyframes ring-inner {
+      0%, 100% { transform: scale(1);    opacity: 0.7; }
+      50%       { transform: scale(1.12); opacity: 1;   }
+    }
+
+    @keyframes ring-outer {
+      0%, 100% { transform: scale(1);    opacity: 0.4; }
+      50%       { transform: scale(1.18); opacity: 0.8; }
+    }
+
+    .rec-circle svg {
+      width: 40px;
+      height: 40px;
+      fill: #C7C7CC;
+      transition: fill 0.25s ease;
+    }
+
+    .rec-circle.ready svg,
+    .rec-circle.recording svg,
+    .rec-circle.done svg { fill: #FFFFFF; }
+
+    .rec-status-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #C7C7CC;
+      transition: color 0.25s ease;
+    }
+
+    .rec-status-label.ready     { color: #007AFF; }
+    .rec-status-label.recording { color: #34C759; font-variant-numeric: tabular-nums; }
+    .rec-status-label.done      { color: #FF3B30; }
+
+    /* ── Clinical media (images + video) ── */
+    .img-slots {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .img-slot {
+      position: relative;
+      width: 80px;
+      height: 80px;
+      border-radius: 12px;
+      border: 1.5px dashed #C7C7CC;
+      background: #F2F2F7;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .img-slot:hover { border-color: #007AFF; background: #F0F6FF; }
+
+    .img-slot input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .img-slot-plus {
+      pointer-events: none;
+      color: #C7C7CC;
+      transition: color 0.2s ease;
+    }
+
+    .img-slot:hover .img-slot-plus { color: #007AFF; }
+
+    .img-slot img,
+    .img-slot video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 10px;
+      display: none;
+    }
+
+    .img-slot.filled { border: none; cursor: default; }
+    .img-slot.filled img,
+    .img-slot.filled video { display: block; }
+    .img-slot.filled input { display: none; }
+    .img-slot.filled .img-slot-plus { display: none; }
+
+    /* Video type badge */
+    .media-type-badge {
+      position: absolute;
+      bottom: 5px;
+      left: 5px;
+      background: rgba(0,0,0,0.55);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #FFFFFF;
+      display: none;
+      z-index: 3;
+    }
+
+    .img-slot.filled .media-type-badge { display: block; }
+
+    .img-delete {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(0,0,0,0.55);
+      border: none;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      z-index: 4;
+      transition: background 0.15s ease;
+    }
+
+    .img-delete:hover { background: #FF3B30; }
+
+    .img-slot.filled .img-delete { display: flex; }
+
+    .img-delete svg {
+      width: 10px;
+      height: 10px;
+      stroke: #FFFFFF;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+    }
+
+    .img-hint {
+      font-size: 12px;
+      color: #8E8E93;
+      line-height: 1.4;
+    }
+
+    /* Diagnosis inputs */
+    .s2-diag-field { margin-bottom: 14px; }
+    .s2-diag-field:last-child { margin-bottom: 0; }
+
+    .s2-select,
+    .s2-input,
+    .s2-textarea-input {
+      width: 100%;
+      background: #F2F2F7;
+      border: 1px solid #E5E5EA;
+      border-radius: 10px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      color: #8E8E93;
+      outline: none;
+      appearance: none;
+      transition: border-color 0.2s ease;
+    }
+
+    .s2-select,
+    .s2-input {
+      height: 40px;
+      padding: 0 12px;
+    }
+
+    .s2-select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238E8E93' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      padding-right: 30px;
+      cursor: pointer;
+    }
+
+    .s2-select option { background: #FFFFFF; color: #1C1C1E; }
+    .s2-select.selected { color: #1C1C1E; }
+
+    .s2-select:focus,
+    .s2-input:focus,
+    .s2-textarea-input:focus {
+      border-color: #007AFF;
+      background: #FFFFFF;
+    }
+
+    .s2-input { color: #1C1C1E; }
+    .s2-input::placeholder        { color: #8E8E93; }
+    .s2-textarea-input::placeholder { color: #8E8E93; }
+
+    .s2-textarea-input {
+      padding: 10px 12px;
+      resize: none;
+      line-height: 1.6;
+      color: #1C1C1E;
+    }
+
+    /* ICD badge */
+    .s2-icd-badge {
+      font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: #007AFF;
+      background: rgba(0, 122, 255, 0.08);
+      border: 1px solid rgba(0, 122, 255, 0.2);
+      border-radius: 4px;
+      padding: 1px 6px;
+      opacity: 0;
+      transform: scale(0.88);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+
+    .s2-icd-badge.visible {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    /* Generate button */
+    .s2-generate-btn {
+      width: 100%;
+      height: 50px;
+      background: #007AFF;
+      border: none;
+      border-radius: 12px;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      color: #FFFFFF;
+      cursor: pointer;
+      transition: opacity 0.2s ease, transform 0.15s ease;
+    }
+
+    .s2-generate-btn:hover  { opacity: 0.88; }
+    .s2-generate-btn:active { transform: scale(0.98); }
+
+    /* ── Right column ── */
+    .s2-right {
+      width: 60%;
+      display: flex;
+      flex-direction: column;
+      background: #F9F9FB;
+    }
+
+    .s2-note-header {
+      padding: 14px 24px;
+      border-bottom: 1px solid #E5E5EA;
+      background: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .s2-note-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #8E8E93;
+    }
+
+    /* Status pill */
+    .s2-status-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      color: #8E8E93;
+      background: #F2F2F7;
+      border: 1px solid #E5E5EA;
+      border-radius: 20px;
+      padding: 4px 12px;
+      transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease;
+    }
+
+    .s2-status-pill.live {
+      color: #FF3B30;
+      border-color: rgba(255, 59, 48, 0.25);
+      background: rgba(255, 59, 48, 0.06);
+    }
+
+    .s2-status-pill.ready {
+      color: #34C759;
+      border-color: rgba(52, 199, 89, 0.25);
+      background: rgba(52, 199, 89, 0.06);
+    }
+
+    .s2-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #C7C7CC;
+      flex-shrink: 0;
+      transition: background 0.25s ease;
+    }
+
+    .s2-status-pill.live .s2-status-dot {
+      background: #FF3B30;
+      animation: blink-dot 1.2s ease-in-out infinite;
+    }
+
+    .s2-status-pill.ready .s2-status-dot {
+      background: #34C759;
+    }
+
+    @keyframes blink-dot {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.2; }
+    }
+
+    /* Note output */
+    .s2-note-body {
+      flex: 1;
+      padding: 28px;
+      font-family: 'SF Mono', 'Fira Code', 'Courier New', monospace;
+      font-size: 13px;
+      line-height: 1.8;
+      color: #1C1C1E;
+      white-space: pre;
+      overflow-y: auto;
+    }
+
+    .s2-note-placeholder {
+      color: #C7C7CC;
+      font-size: 13px;
+      font-family: inherit;
+      white-space: normal;
+      line-height: 1.6;
+    }
+
+    .s2-cursor {
+      color: #007AFF;
+      animation: cur-blink 0.9s step-end infinite;
+    }
+
+    @keyframes cur-blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══ Screen 1: Intake ══ -->
+  <div class="screen active" id="screen-intake">
+    <div class="card">
+
+      <div class="card-section">
+        <div class="wordmark">
+          <span class="wordmark-icon">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+            </svg>
+          </span>
+          ENT Scribe
+        </div>
+        <div class="field">
+          <label for="patient-name">Patient Name</label>
+          <input type="text" id="patient-name" placeholder="Full name" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="card-section">
+        <div class="field">
+          <label for="patient-age">Age</label>
+          <input type="number" id="patient-age" placeholder="Years" min="0" max="120">
+        </div>
+      </div>
+
+      <div class="card-section">
+        <div class="field">
+          <label for="patient-gender">Gender</label>
+          <select id="patient-gender">
+            <option value="" disabled selected>Select</option>
+            <option value="Male">Male</option>
+            <option value="Female">Female</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card-section">
+        <button class="btn-primary" onclick="startConsultation()">Start Consultation</button>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══ Screen 2: Consultation ══ -->
+  <div class="screen" id="screen-consult">
+    <div class="s2-card">
+
+      <!-- ── LEFT COLUMN ── -->
+      <div class="s2-left">
+
+        <!-- Patient -->
+        <div class="s2-section">
+          <button class="s2-back-btn" onclick="goBack()">
+            <svg width="6" height="10" viewBox="0 0 6 10" fill="none">
+              <path d="M5 1L1 5l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Patients
+          </button>
+          <div class="s2-patient-name" id="display-name"></div>
+          <div class="s2-chips">
+            <span class="s2-chip" id="display-age-chip"></span>
+            <span class="s2-chip" id="display-gender-chip"></span>
+          </div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <!-- Consent -->
+        <div class="s2-section">
+          <label class="s2-toggle-row">
+            <span class="s2-toggle-text">Patient has been informed that this consultation will be transcribed for generating a clinical note.</span>
+            <span class="s2-toggle-switch">
+              <input type="checkbox" id="consent-check" onchange="updateRecordButton()">
+              <span class="s2-toggle-track"></span>
+              <span class="s2-toggle-thumb"></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <!-- Recording -->
+        <div class="s2-section">
+          <div class="rec-wrap">
+            <button class="rec-circle" id="btn-record" onclick="toggleRecording()">
+              <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zm-1 14.93V19H9v2h6v-2h-2v-2.07A7.001 7.001 0 0 0 19 11h-2a5 5 0 0 1-10 0H5a7.001 7.001 0 0 0 6 6.93z"/>
+              </svg>
+            </button>
+            <span class="rec-status-label" id="rec-label">Record</span>
+          </div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <!-- Clinical Media -->
+        <div class="s2-section">
+          <div class="s2-label" style="margin-bottom:12px">Clinical Media</div>
+          <div class="img-slots">
+
+            <div class="img-slot" id="slot-0">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(0, this)">
+              <span class="img-slot-plus">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <img id="img-0" alt="">
+              <video id="vid-0" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-0"></span>
+              <button class="img-delete" onclick="removeMedia(0)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+            <div class="img-slot" id="slot-1">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(1, this)">
+              <span class="img-slot-plus">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <img id="img-1" alt="">
+              <video id="vid-1" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-1"></span>
+              <button class="img-delete" onclick="removeMedia(1)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+            <div class="img-slot" id="slot-2">
+              <input type="file" accept="image/*,video/*" onchange="handleMediaUpload(2, this)">
+              <span class="img-slot-plus">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <img id="img-2" alt="">
+              <video id="vid-2" muted playsinline loop></video>
+              <span class="media-type-badge" id="badge-2"></span>
+              <button class="img-delete" onclick="removeMedia(2)" type="button">
+                <svg viewBox="0 0 10 10" fill="none"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor"/></svg>
+              </button>
+            </div>
+
+          </div>
+          <div class="img-hint">Tap to add otoscope, endoscope, images or video clips</div>
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <!-- Diagnosis -->
+        <div class="s2-section" style="flex:1">
+
+          <div class="s2-diag-field">
+            <div class="s2-label">
+              Primary Diagnosis
+              <span class="s2-icd-badge" id="icd-badge"></span>
+            </div>
+            <select class="s2-select" id="primary-diag" onchange="onDiagChange()">
+              <option value="" data-icd="">Select diagnosis…</option>
+              <option value="Acute Otitis Media"                   data-icd="H66.0">Acute Otitis Media (H66.0)</option>
+              <option value="Chronic Otitis Media"                 data-icd="H66.3">Chronic Otitis Media (H66.3)</option>
+              <option value="Otitis Externa"                       data-icd="H60.9">Otitis Externa (H60.9)</option>
+              <option value="Eustachian Tube Dysfunction"          data-icd="H68.0">Eustachian Tube Dysfunction (H68.0)</option>
+              <option value="Sensorineural Hearing Loss"           data-icd="H90.3">Sensorineural Hearing Loss (H90.3)</option>
+              <option value="Allergic Rhinitis"                    data-icd="J30.9">Allergic Rhinitis (J30.9)</option>
+              <option value="Chronic Rhinosinusitis"               data-icd="J32.9">Chronic Rhinosinusitis (J32.9)</option>
+              <option value="Acute Rhinosinusitis"                 data-icd="J01.90">Acute Rhinosinusitis (J01.90)</option>
+              <option value="Deviated Nasal Septum"                data-icd="J34.2">Deviated Nasal Septum (J34.2)</option>
+              <option value="Nasal Polyps"                         data-icd="J33.0">Nasal Polyps (J33.0)</option>
+              <option value="Acute Tonsillitis"                    data-icd="J03.90">Acute Tonsillitis (J03.90)</option>
+              <option value="Chronic Tonsillitis"                  data-icd="J35.0">Chronic Tonsillitis (J35.0)</option>
+              <option value="Adenoid Hypertrophy"                  data-icd="J35.2">Adenoid Hypertrophy (J35.2)</option>
+              <option value="Laryngopharyngeal Reflux"             data-icd="J21.9">Laryngopharyngeal Reflux (J21.9)</option>
+              <option value="Benign Paroxysmal Positional Vertigo" data-icd="H81.1">Benign Paroxysmal Positional Vertigo (H81.1)</option>
+            </select>
+          </div>
+
+          <div class="s2-diag-field">
+            <div class="s2-label">
+              Secondary Diagnosis
+              <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:11px;color:#C7C7CC">optional</span>
+            </div>
+            <input type="text" class="s2-input" id="secondary-diag" placeholder="Free text…" autocomplete="off">
+          </div>
+
+          <div class="s2-diag-field">
+            <div class="s2-label">Clinical Notes</div>
+            <textarea class="s2-textarea-input" id="clinical-notes" rows="3" placeholder="Additional observations…"></textarea>
+          </div>
+
+        </div>
+
+        <div class="s2-divider"></div>
+
+        <!-- Generate -->
+        <div class="s2-section">
+          <button class="s2-generate-btn" onclick="generateSummary()">Generate Summary</button>
+        </div>
+
+      </div>
+
+      <!-- ── RIGHT COLUMN ── -->
+      <div class="s2-right">
+
+        <div class="s2-note-header">
+          <span class="s2-note-label">Clinical Note</span>
+          <span class="s2-status-pill" id="status-pill">
+            <span class="s2-status-dot" id="status-dot"></span>
+            <span id="status-pill-text">Idle</span>
+          </span>
+        </div>
+
+        <div class="s2-note-body" id="note-output">
+          <span class="s2-note-placeholder">Note will populate here after recording and generating summary…</span>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    let isRecording   = false;
+    let isDone        = false;
+    let timerInterval = null;
+    let timerSeconds  = 0;
+    let typeTimer     = null;
+
+    // Each slot: null or { url, type: 'image'|'video' }
+    const mediaSlots  = [null, null, null];
+
+    /* ── Navigation ── */
+
+    function startConsultation() {
+      const name   = document.getElementById('patient-name').value.trim();
+      const age    = document.getElementById('patient-age').value.trim();
+      const gender = document.getElementById('patient-gender').value;
+
+      if (!name)   { alert('Please enter the patient name.'); return; }
+      if (!age)    { alert('Please enter the patient age.');  return; }
+      if (!gender) { alert('Please select a gender.');        return; }
+
+      document.getElementById('display-name').textContent        = name;
+      document.getElementById('display-age-chip').textContent    = age + ' yrs';
+      document.getElementById('display-gender-chip').textContent = gender;
+
+      document.getElementById('screen-intake').classList.remove('active');
+      document.getElementById('screen-consult').classList.add('active');
+
+      resetScreen2();
+    }
+
+    function goBack() {
+      if (isRecording) stopRecording();
+      document.getElementById('screen-consult').classList.remove('active');
+      document.getElementById('screen-intake').classList.add('active');
+    }
+
+    function resetScreen2() {
+      isRecording = false;
+      isDone = false;
+      clearInterval(timerInterval);
+      if (typeTimer) clearTimeout(typeTimer);
+      timerInterval = null;
+      timerSeconds = 0;
+
+      document.getElementById('consent-check').checked = false;
+      document.getElementById('primary-diag').value = '';
+      document.getElementById('primary-diag').classList.remove('selected');
+      document.getElementById('icd-badge').textContent = '';
+      document.getElementById('icd-badge').classList.remove('visible');
+      document.getElementById('secondary-diag').value = '';
+      document.getElementById('clinical-notes').value = '';
+
+      [0, 1, 2].forEach(i => removeMedia(i));
+
+      setNoteOutput('<span class="s2-note-placeholder">Note will populate here after recording and generating summary…</span>');
+      updateStatusPill('idle');
+      updateRecordButton();
+    }
+
+    /* ── Recording ── */
+
+    function toggleRecording() {
+      if (!document.getElementById('consent-check').checked) return;
+      isRecording ? stopRecording() : startRecording();
+    }
+
+    function startRecording() {
+      isRecording = true;
+      isDone = false;
+      timerSeconds = 0;
+
+      timerInterval = setInterval(function () {
+        timerSeconds++;
+        if (isRecording) updateRecordButton();
+      }, 1000);
+
+      updateStatusPill('live');
+      updateRecordButton();
+    }
+
+    function stopRecording() {
+      isRecording = false;
+      isDone = true;
+      clearInterval(timerInterval);
+      timerInterval = null;
+
+      updateStatusPill('idle');
+      updateRecordButton();
+    }
+
+    function updateRecordButton() {
+      const btn       = document.getElementById('btn-record');
+      const label     = document.getElementById('rec-label');
+      const consented = document.getElementById('consent-check').checked;
+
+      btn.className   = 'rec-circle';
+      label.className = 'rec-status-label';
+
+      if (!consented) {
+        label.textContent = 'Record';
+        return;
+      }
+
+      if (isRecording) {
+        btn.classList.add('recording');
+        label.classList.add('recording');
+        const mm = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+        const ss = String(timerSeconds % 60).padStart(2, '0');
+        label.textContent = mm + ':' + ss;
+      } else if (isDone) {
+        btn.classList.add('done');
+        label.classList.add('done');
+        label.textContent = 'Complete';
+      } else {
+        btn.classList.add('ready');
+        label.classList.add('ready');
+        label.textContent = 'Record';
+      }
+    }
+
+    /* ── Clinical media ── */
+
+    function handleMediaUpload(index, input) {
+      const file = input.files[0];
+      if (!file) return;
+
+      // Revoke previous object URL
+      if (mediaSlots[index]) URL.revokeObjectURL(mediaSlots[index].url);
+
+      const url      = URL.createObjectURL(file);
+      const isVideo  = file.type.startsWith('video/');
+      mediaSlots[index] = { url, type: isVideo ? 'video' : 'image' };
+
+      const imgEl   = document.getElementById('img-' + index);
+      const vidEl   = document.getElementById('vid-' + index);
+      const badge   = document.getElementById('badge-' + index);
+      const slot    = document.getElementById('slot-' + index);
+
+      if (isVideo) {
+        imgEl.style.display = 'none';
+        vidEl.src = url;
+        vidEl.style.display = 'block';
+        vidEl.play().catch(function(){});
+        badge.textContent = 'VIDEO';
+      } else {
+        vidEl.style.display = 'none';
+        vidEl.src = '';
+        imgEl.src = url;
+        imgEl.style.display = 'block';
+        badge.textContent = 'IMG';
+      }
+
+      slot.classList.add('filled');
+      input.value = '';
+    }
+
+    function removeMedia(index) {
+      if (mediaSlots[index]) {
+        URL.revokeObjectURL(mediaSlots[index].url);
+        mediaSlots[index] = null;
+      }
+
+      const imgEl = document.getElementById('img-' + index);
+      const vidEl = document.getElementById('vid-' + index);
+      const badge = document.getElementById('badge-' + index);
+      const slot  = document.getElementById('slot-' + index);
+
+      if (imgEl) { imgEl.src = ''; imgEl.style.display = ''; }
+      if (vidEl) { vidEl.pause(); vidEl.src = ''; vidEl.style.display = ''; }
+      if (badge) { badge.textContent = ''; }
+      if (slot)  { slot.classList.remove('filled'); }
+    }
+
+    /* ── Diagnosis ── */
+
+    function onDiagChange() {
+      const sel   = document.getElementById('primary-diag');
+      const badge = document.getElementById('icd-badge');
+      const opt   = sel.options[sel.selectedIndex];
+      const icd   = opt ? opt.getAttribute('data-icd') : '';
+
+      if (icd) {
+        sel.classList.add('selected');
+        badge.textContent = icd;
+        badge.classList.add('visible');
+      } else {
+        sel.classList.remove('selected');
+        badge.textContent = '';
+        badge.classList.remove('visible');
+      }
+    }
+
+    /* ── Status pill ── */
+
+    function updateStatusPill(state) {
+      const pill = document.getElementById('status-pill');
+      const text = document.getElementById('status-pill-text');
+      pill.className = 's2-status-pill';
+
+      if (state === 'live') {
+        pill.classList.add('live');
+        text.textContent = 'Live';
+      } else if (state === 'ready') {
+        pill.classList.add('ready');
+        text.textContent = 'Ready';
+      } else {
+        text.textContent = 'Idle';
+      }
+    }
+
+    /* ── Generate summary ── */
+
+    function generateSummary() {
+      const name      = document.getElementById('display-name').textContent;
+      const age       = document.getElementById('display-age-chip').textContent.replace(' yrs', '');
+      const gender    = document.getElementById('display-gender-chip').textContent;
+      const sel       = document.getElementById('primary-diag');
+      const opt       = sel.options[sel.selectedIndex];
+      const diagName  = opt && opt.value ? opt.value : '—';
+      const icdCode   = opt && opt.value ? opt.getAttribute('data-icd') : '—';
+      const secDiag   = document.getElementById('secondary-diag').value.trim();
+      const clinNotes = document.getElementById('clinical-notes').value.trim();
+
+      const today   = new Date();
+      const dateStr = today.toLocaleDateString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric'
+      }).toUpperCase();
+
+      const D = '─'.repeat(40);
+
+      const lines = [
+        D,
+        'PATIENT : ' + name + '  ·  ' + age + 'Y  ·  ' + gender.toUpperCase(),
+        'DATE    : ' + dateStr,
+        D,
+        '',
+        'DIAGNOSIS',
+        '  ' + diagName,
+        '  ICD-10 : ' + icdCode,
+      ];
+
+      if (secDiag) {
+        lines.push('  Secondary : ' + secDiag);
+      }
+
+      lines.push('');
+      lines.push(D);
+      lines.push('');
+      lines.push('CLINICAL NOTES');
+      lines.push(clinNotes ? '  ' + clinNotes.split('\n').join('\n  ') : '  —');
+
+      const imageCount = mediaSlots.filter(function(s){ return s && s.type === 'image'; }).length;
+      const videoCount = mediaSlots.filter(function(s){ return s && s.type === 'video'; }).length;
+      if (imageCount > 0 || videoCount > 0) {
+        lines.push('');
+        lines.push(D);
+        lines.push('');
+        lines.push('CLINICAL MEDIA');
+        if (imageCount > 0) lines.push('  ' + imageCount + ' image' + (imageCount > 1 ? 's' : '') + ' attached');
+        if (videoCount > 0) lines.push('  ' + videoCount + ' video clip' + (videoCount > 1 ? 's' : '') + ' attached');
+      }
+
+      lines.push('');
+      lines.push(D);
+      lines.push('Generated by ENT Scribe');
+      lines.push(D);
+
+      const noteText = lines.join('\n');
+
+      updateStatusPill('idle');
+      typeNote(noteText, function () {
+        updateStatusPill('ready');
+      });
+    }
+
+    function typeNote(text, onDone) {
+      if (typeTimer) clearTimeout(typeTimer);
+      const output = document.getElementById('note-output');
+      const total  = text.length;
+      const delay  = Math.max(2, 1400 / total);
+      let i = 0;
+
+      function tick() {
+        i++;
+        output.innerHTML = escapeHtml(text.substring(0, i)) +
+          (i < total ? '<span class="s2-cursor">█</span>' : '');
+        if (i < total) {
+          typeTimer = setTimeout(tick, delay);
+        } else if (onDone) {
+          onDone();
+        }
+      }
+      tick();
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function setNoteOutput(html) {
+      document.getElementById('note-output').innerHTML = html;
+    }
+  </script>
+</body>
+</html>
