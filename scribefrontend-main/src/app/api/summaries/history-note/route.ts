@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { HISTORY_SCHEMAS } from '@/features/questionnaire/schemas'
 import { buildHistoryNote, VerifiedSymptom } from '@/features/summaries/services/note-generation'
+import { getAuthorizedClinicContext } from '@/lib/security/auth'
 
 export async function POST(req: NextRequest) {
+  try {
+    await getAuthorizedClinicContext()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unauthorized'
+    const status = message.startsWith('Unauthorized') || message.startsWith('Forbidden') ? 403 : 401
+    return NextResponse.json({ error: 'Unauthorized' }, { status })
+  }
+
   let body: { verified?: unknown; region?: unknown }
   try {
     body = await req.json()

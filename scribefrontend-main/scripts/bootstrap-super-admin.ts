@@ -14,6 +14,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js'
+import { validateBootstrapAdminEnv } from '../src/lib/config/bootstrap-admin'
 
 async function bootstrapSuperAdmin() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
@@ -26,14 +27,16 @@ async function bootstrapSuperAdmin() {
     process.exit(1)
   }
 
-  if (!email || !password) {
-    console.error('ERROR: BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be provided as environment variables.')
-    console.error('Example: BOOTSTRAP_ADMIN_EMAIL=admin@myhospital.org BOOTSTRAP_ADMIN_PASSWORD=... npm run bootstrap:admin')
+  const admin = validateBootstrapAdminEnv(process.env)
+  if (admin.ok === false) {
+    if (admin.code === 'password_too_short') {
+      console.error('ERROR: BOOTSTRAP_ADMIN_PASSWORD must be at least 8 characters. No default password is used.')
+    } else {
+      console.error('ERROR: BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be provided as environment variables. No default password is used.')
+    }
     process.exit(1)
   }
-
-  if (password.length < 8) {
-    console.error('ERROR: BOOTSTRAP_ADMIN_PASSWORD must be at least 8 characters long.')
+  if (!email || !password) {
     process.exit(1)
   }
 
@@ -41,7 +44,7 @@ async function bootstrapSuperAdmin() {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 
-  console.log(`Checking existing account for: ${email}...`)
+  console.log('Checking for an existing Super Admin account...')
 
   const { data: usersData, error: listError } = await supabase.auth.admin.listUsers()
   if (listError) {
@@ -67,7 +70,7 @@ async function bootstrapSuperAdmin() {
     }
     userId = existingUser.id
   } else {
-    console.log(`Creating new Supabase Auth user: ${email}...`)
+    console.log('Creating new Super Admin auth user...')
     const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
       email,
       password,
@@ -109,10 +112,11 @@ async function bootstrapSuperAdmin() {
   })
 
   console.log('SUCCESS: Super Admin account has been bootstrapped in Supabase Auth & PostgreSQL.')
-  console.log(`Login at /admin/login with email: ${email}`)
+  console.log('Login at /admin/login with the email you set in BOOTSTRAP_ADMIN_EMAIL.')
 }
 
 bootstrapSuperAdmin().catch((err) => {
-  console.error('Unhandled bootstrap exception:', err)
+  const message = err instanceof Error ? err.message : 'unknown error'
+  console.error('Unhandled bootstrap exception:', message)
   process.exit(1)
 })

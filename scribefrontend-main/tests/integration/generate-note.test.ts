@@ -3,6 +3,10 @@
  * No LLM involved — note generation is fully deterministic.
  */
 
+jest.mock('@/lib/security/auth', () => ({
+  getAuthorizedClinicContext: jest.fn(async () => ({ userId: 'doc-1', clinicId: 'clinic-1', role: 'doctor' })),
+}))
+
 import { POST } from '@/app/api/summaries/history-note/route'
 import { NextRequest } from 'next/server'
 
@@ -19,7 +23,7 @@ describe('POST /api/ai/generate-note — smoke', () => {
   })
 
   it('returns 400 for an unknown region', async () => {
-    const res = await POST(makeRequest({ verified: [], region: 'throat' }))
+    const res = await POST(makeRequest({ verified: [], region: 'elbow' }))
     expect(res.status).toBe(400)
     const body = await res.json()
     expect(body.error).toMatch(/Unknown region/)

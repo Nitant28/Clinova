@@ -88,21 +88,33 @@ SARVAM_API_KEY=<your-sarvam-api-key>
 GEMINI_API_KEY=<your-gemini-api-key>
 
 # Super Admin Deployment Secrets
-BOOTSTRAP_ADMIN_EMAIL=admin@medikiosk.internal
-BOOTSTRAP_ADMIN_PASSWORD=SuperAdmin@MediKiosk2026!
+BOOTSTRAP_ADMIN_EMAIL=<your-bootstrap-admin-email>
+BOOTSTRAP_ADMIN_PASSWORD=<choose-a-unique-password>
 ```
 
 > **Startup Validation:** MediKiosk validates all required keys at startup and fails fast if missing. There is no silent fallback to demo or in-memory mode.
 
 ### Step 5: Bootstrap the Super Admin Account
-Run the platform bootstrap command:
+Choose your own email and password. Put them only in gitignored `.env.local` — never in source, README, or git.
+
+```bash
+# in scribefrontend-main/.env.local
+BOOTSTRAP_ADMIN_EMAIL=you@your-clinic.example
+BOOTSTRAP_ADMIN_PASSWORD=  # a unique password you choose, at least 8 characters
+```
+
+Then:
+
 ```bash
 npm run bootstrap:admin
 ```
-This performs a secure server-side operation:
-1. Creates the user in Supabase Auth via Admin API with confirmed email.
+
+The script fails if those variables are missing. There is no default password. If this account already exists, the script sets the password from the environment (use this to rotate after a leak).
+
+This performs a server-side operation:
+1. Creates or updates the user in Supabase Auth via Admin API with confirmed email.
 2. Creates the profile in `profiles` with `platform_role = 'super_admin'`.
-3. Records the event in `audit_logs`.
+3. Records the event in `audit_logs` (email only, not the password).
 
 ### Step 6: Create Clinic & Invite Doctor
 1. Sign in to the Super Admin Portal at `/admin/login` using your bootstrap admin credentials.

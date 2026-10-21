@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { CLINIC_SELECTION_COOKIE, getAuthorizedClinicContext } from '@/lib/security/auth'
+import { CLINIC_SELECTION_COOKIE } from '@/lib/security/auth'
 import { createClient } from '@/lib/db/supabase/server'
 import { resolveClinicMembership } from '@/lib/security/clinic-membership'
 
@@ -8,7 +8,6 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
   try {
-    const ctx = await getAuthorizedClinicContext().catch(() => null)
     const supabase = await createClient()
     const {
       data: { user },
@@ -32,12 +31,7 @@ export async function POST(req: Request) {
     }
 
     const resolved = resolveClinicMembership(memberships, clinicId)
-    const res = NextResponse.json({
-      ok: true,
-      clinicId: resolved.clinicId,
-      role: resolved.role,
-      previousClinicId: ctx?.clinicId ?? null,
-    })
+    const res = NextResponse.json({ ok: true, clinicId: resolved.clinicId, role: resolved.role })
     res.cookies.set(CLINIC_SELECTION_COOKIE, resolved.clinicId, {
       httpOnly: true,
       sameSite: 'lax',

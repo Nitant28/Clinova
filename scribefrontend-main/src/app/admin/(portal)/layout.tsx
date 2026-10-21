@@ -6,12 +6,13 @@ import { ReactNode } from 'react'
 export const dynamic = 'force-dynamic'
 
 export default async function ProtectedAdminPortalLayout({ children }: { children: ReactNode }) {
+  let email: string | null = null
   try {
-    await requireSuperAdmin()
-  } catch (err) {
-    console.error('requireSuperAdmin error:', err)
+    const ctx = await requireSuperAdmin()
+    email = ctx.email
+  } catch {
     redirect('/admin/login')
   }
 
-  return <AdminShell>{children}</AdminShell>
+  return <AdminShell email={email}>{children}</AdminShell>
 }

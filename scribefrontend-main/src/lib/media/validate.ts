@@ -90,6 +90,36 @@ export function documentTypeFor(
   return 'clinical_image'
 }
 
+export function assertDeclaredUpload(input: {
+  fileName: string
+  mime: string
+  byteSize: number
+}): { kind: DetectedKind; mime: string; fileName: string } {
+  const declared = (input.mime || '').toLowerCase().split(';')[0].trim()
+  let kind: DetectedKind | null = null
+  let mime = declared
+  if (declared === 'image/jpg' || declared === 'image/pjpeg') {
+    kind = 'image'
+    mime = 'image/jpeg'
+  } else if (ALLOWED_IMAGE_MIME.has(declared)) kind = 'image'
+  else if (ALLOWED_PDF_MIME.has(declared)) kind = 'pdf'
+  else if (ALLOWED_VIDEO_MIME.has(declared)) kind = 'video'
+  if (!kind) {
+    throw new MediaValidationError(
+      'Unsupported type. Use JPEG, PNG, WEBP, PDF, MP4, MOV, or WEBM.',
+    )
+  }
+  if (!input.byteSize || input.byteSize <= 0) {
+    throw new MediaValidationError('Empty file is not allowed.')
+  }
+  const limit = maxBytesForKind(kind)
+  if (input.byteSize > limit) {
+    const mb = Math.round(limit / (1024 * 1024))
+    throw new MediaValidationError(`Each ${kind} file must be under ${mb} MB.`)
+  }
+  return { kind, mime, fileName: sanitizeFileName(input.fileName || `attachment.${extensionForMime(mime)}`) }
+}
+
 export function assertValidMediaFile(input: {
   bytes: Buffer
   declaredMime?: string | null

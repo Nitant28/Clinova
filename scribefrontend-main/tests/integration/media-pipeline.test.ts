@@ -123,6 +123,17 @@ function mockStore(failUpload = false, failAfterUpload = false) {
         if (!objects.has(path)) throw new Error('missing')
         return `https://signed.example/${path}`
       },
+      async createSignedUpload(path: string) {
+        return { signedUrl: `https://upload.example/${path}`, token: 'upload-token', path }
+      },
+      async download(path: string) {
+        if (!objects.has(path)) throw new Error('missing')
+        const buf = Buffer.alloc(64, 0)
+        buf[0] = 0xff
+        buf[1] = 0xd8
+        buf[2] = 0xff
+        return buf
+      },
     },
     failPersist: failAfterUpload,
   }

@@ -3,6 +3,8 @@
 import React, { useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import { ArrowRight, Link2 } from 'lucide-react'
+import { AuthShell } from '@/components/auth/AuthShell'
 
 function ActivateContent() {
   const router = useRouter()
@@ -36,64 +38,52 @@ function ActivateContent() {
   }
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col justify-center items-center px-4 py-12">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-line p-8 space-y-6">
-        <div className="text-center space-y-2">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 border border-brand-200 text-brand-700 text-xl font-bold">
-            🔑
-          </div>
-          <h1 className="text-2xl font-bold text-ink">Activate Doctor Account</h1>
-          <p className="text-sm text-muted">
-            Enter your invitation token or paste your clinic onboarding link below to set your password and access the clinical workstation.
+    <AuthShell
+      eyebrow="Account activation"
+      title="Activate your account"
+      description="Paste the invitation link (or just the token) your clinic sent you. You’ll set your own password on the next step."
+      footer={
+        <div className="space-y-2 text-center text-xs">
+          <p>
+            Already activated?{' '}
+            <Link href="/login" className="link">
+              Sign in
+            </Link>
           </p>
+          <p>Lost your link? Ask your clinic or platform administrator to resend the invitation.</p>
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
-              Invitation Token or Full Link
-            </label>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div>
+          <label htmlFor="activate-token" className="label">
+            Invitation link or token
+          </label>
+          <div className="relative">
+            <Link2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden />
             <input
+              id="activate-token"
               type="text"
               required
               value={inputVal}
               onChange={(e) => setInputVal(e.target.value)}
-              placeholder="Paste invite link or token here…"
-              className="input-base w-full text-sm font-mono"
+              placeholder="https://…/invite/…"
+              className="input pl-10 font-mono text-[13px]"
             />
           </div>
-
-          <button
-            type="submit"
-            className="btn-primary w-full py-2.5 text-sm font-medium"
-          >
-            Continue to Account Setup &rarr;
-          </button>
-        </form>
-
-        <div className="border-t border-line pt-4 text-center space-y-2 text-xs text-muted">
-          <p>
-            Already have a working password?{' '}
-            <Link href="/login" className="text-brand-600 font-semibold hover:underline">
-              Sign In to Doctor Portal
-            </Link>
-          </p>
-          <p>
-            Lost your link? Contact your clinic administrator or{' '}
-            <Link href="/admin/login" className="text-brand-600 hover:underline">
-              access the Super Admin portal
-            </Link>
-            .
-          </p>
         </div>
-      </div>
-    </div>
+        <button type="submit" className="btn-primary btn-lg w-full">
+          Continue to account setup
+          <ArrowRight className="h-4 w-4" aria-hidden />
+        </button>
+      </form>
+    </AuthShell>
   )
 }
 
 export default function ActivatePage() {
   return (
-    <React.Suspense fallback={<div className="min-h-screen bg-canvas flex items-center justify-center text-sm text-muted">Loading activation...</div>}>
+    <React.Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-muted">Loading…</div>}>
       <ActivateContent />
     </React.Suspense>
   )

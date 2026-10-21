@@ -4,6 +4,8 @@ const baseURL = process.env.E2E_BASE_URL?.trim() || 'http://127.0.0.1:3000'
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // The full clinical flow writes data and needs local Supabase: it has its own config (playwright.full-flow.config.ts).
+  testIgnore: ['**/full-flow/**'],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,

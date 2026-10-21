@@ -18,6 +18,9 @@ jest.mock('@/lib/security/api-consent-guard', () => ({
   guardAiConsent: jest.fn(async () => ({
     ok: true,
     userId: 'doc-1',
+    clinicId: 'clinic-1',
+    patient: { id: 'p1' },
+    consultation: null,
     supabase: { from: () => ({ insert: async () => ({ error: null }) }) },
   })),
 }))
@@ -84,22 +87,33 @@ describe('POST /api/ai/analyze-consultation — smoke', () => {
     expect(imagePart.inlineData.mimeType).toBe('image/jpeg')
   })
 
-  it('retries once on failure then returns 500', async () => {
+  it('returns 503 with a truthful message when the provider fails (no fabricated analysis)', async () => {
     mockGenerateContent.mockRejectedValue(new Error('API error'))
 
     const res = await POST(makeRequest({ transcript: 'ear pain', verifiedSymptoms: [] }))
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     const body = await res.json()
-    expect(body.error).toBe('analysis unavailable')
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2) // 2 attempts
+    expect(body.code).toBe('llm_unavailable')
+    expect(body.analysis).toBeUndefined()
+    expect(body.error).toMatch(/unavailable/)
+    // Test env tries a single model; production walks the bounded candidate list with per-attempt timeouts.
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1)
   })
 
-  it('returns 500 when GEMINI_API_KEY is not set', async () => {
+  it('returns 503 when GEMINI_API_KEY is not set', async () => {
     delete process.env.GEMINI_API_KEY
-    mockGenerateContent.mockRejectedValue(new Error('GEMINI_API_KEY not set'))
-
     const res = await POST(makeRequest({ transcript: 'ear pain', verifiedSymptoms: [] }))
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
+    expect(mockGenerateContent).not.toHaveBeenCalled()
+  })
+
+  it('labels the result as AI-generated with provider and model', async () => {
+    mockGenerateContent.mockResolvedValueOnce(geminiResponse('## Summary Draft.'))
+    const res = await POST(makeRequest({ transcript: 'ear pain', verifiedSymptoms: [] }))
+    const body = await res.json()
+    expect(body.ai_generated).toBe(true)
+    expect(body.provider).toBe('gemini')
+    expect(typeof body.model).toBe('string')
   })
 
   it('accepts verifiedSymptoms alone (without transcript) as valid input', async () => {

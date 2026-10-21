@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { ConsentPurpose } from '@/types/database'
+import type { ConsentPurpose, ConsentType } from '@/types/database'
 
 /**
  * Consent helpers — DPDP Act 2023 s.6 + DPDP Rules 2025 Rule 3.
@@ -25,6 +25,28 @@ export async function hasActiveConsent(
     .select('id')
     .eq('patient_id', patientId)
     .in('purpose', allowedPurposes)
+    .eq('status', 'active')
+    .limit(1)
+    .maybeSingle()
+  if (error) return false
+  return !!data
+}
+
+/**
+ * Consent for a specific act (e.g. CONSULTATION_RECORDING). Purpose alone is not enough:
+ * intake data-collection consent shares the clinical_documentation purpose but does not
+ * authorise recording a consultation.
+ */
+export async function hasActiveConsentType(
+  supabase: SupabaseClient,
+  patientId: string,
+  consentType: ConsentType,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('consents')
+    .select('id')
+    .eq('patient_id', patientId)
+    .eq('consent_type', consentType)
     .eq('status', 'active')
     .limit(1)
     .maybeSingle()

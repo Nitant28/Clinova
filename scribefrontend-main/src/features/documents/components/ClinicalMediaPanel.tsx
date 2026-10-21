@@ -8,32 +8,39 @@ export default function ClinicalMediaPanel({
   patientId,
   consultationId,
   initialMedia,
+  readOnly,
 }: {
   patientId: string
   consultationId?: string
   initialMedia: ClinicalMediaItem[]
+  /** Gallery only (e.g. intake photos preview, finalized consultations). */
+  readOnly?: boolean
 }) {
   const [items, setItems] = useState(initialMedia)
 
   return (
     <div className="space-y-4">
       <MediaGallery media={items} />
-      <MediaUpload
-        patientId={patientId}
-        consultationId={consultationId}
-        onUploaded={(uploaded) => {
-          setItems((prev) => [
-            ...uploaded.map((u) => ({
-              id: u.id,
-              file_name: u.fileName,
-              mime_type: u.mimeType,
-              source: u.source,
-              created_at: new Date().toISOString(),
-            })),
-            ...prev,
-          ])
-        }}
-      />
+      {!readOnly && (
+        <MediaUpload
+          patientId={patientId}
+          consultationId={consultationId}
+          onUploaded={(uploaded) => {
+            setItems((prev) => [
+              ...uploaded
+                .filter((u) => !prev.some((p) => p.id === u.id))
+                .map((u) => ({
+                  id: u.id,
+                  file_name: u.fileName,
+                  mime_type: u.mimeType,
+                  source: u.source,
+                  created_at: new Date().toISOString(),
+                })),
+              ...prev,
+            ])
+          }}
+        />
+      )}
     </div>
   )
 }

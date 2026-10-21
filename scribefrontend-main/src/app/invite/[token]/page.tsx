@@ -1,57 +1,55 @@
 import { createServiceClient } from '@/lib/db/supabase/service'
-import InviteForm from './InviteForm'
+import { InvitationStateView as InvitationState, InviteAcceptView } from './InviteViews'
 import crypto from 'crypto'
 
-function InvalidInvitation() {
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-xl shadow-lg text-center">
-        <h2 className="text-3xl font-extrabold text-gray-900">Invalid Invitation</h2>
-        <p className="mt-2 text-sm text-gray-600">
-          This invitation link is invalid, has expired, or has already been used.
-        </p>
-      </div>
-    </div>
-  )
-}
+export const dynamic = 'force-dynamic'
 
 export default async function InvitePage({ params }: { params: { token: string } }) {
   const token = (params.token || '').trim()
-  if (!token) return <InvalidInvitation />
+  if (!token) return <InvitationState state="invalid" />
 
-  let invitation: { email: string; role: string; expires_at: string; clinics?: { name?: string } | null } | null = null
+  let invitation: {
+    email: string
+    role: string
+    status: string
+    expires_at: string
+    clinics?: { name?: string; status?: string } | null
+  } | null = null
+  let existingAccount = false
   try {
     const supabase = createServiceClient()
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('invitations')
-      .select('*, clinics(name)')
+      .select('email, role, status, expires_at, clinics(name, status)')
       .eq('token_hash', tokenHash)
-      .eq('status', 'pending')
       .maybeSingle()
-    if (error || !data) return <InvalidInvitation />
-    invitation = data as typeof invitation
+    if (!data) return <InvitationState state="invalid" />
+    invitation = data as unknown as typeof invitation
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('email', String(invitation!.email).toLowerCase())
+      .maybeSingle()
+    existingAccount = Boolean(profile)
   } catch {
-    return <InvalidInvitation />
+    return <InvitationState state="invalid" />
   }
 
-  if (!invitation || new Date(invitation.expires_at) < new Date()) {
-    return <InvalidInvitation />
-  }
+  if (!invitation) return <InvitationState state="invalid" />
+  if (invitation.status === 'accepted') return <InvitationState state="accepted" />
+  if (invitation.status === 'cancelled') return <InvitationState state="cancelled" />
+  if (invitation.status === 'expired' || new Date(invitation.expires_at) < new Date()) return <InvitationState state="expired" />
+  if (invitation.clinics?.status && invitation.clinics.status !== 'active') return <InvitationState state="clinic_inactive" />
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-xl shadow-lg">
-        <div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            Accept Invitation
-          </h2>
-          <p className="mt-2 text-center text-sm text-gray-600">
-            Join <span className="font-bold">{invitation.clinics?.name || 'Clinic'}</span> as a <span className="capitalize">{invitation.role}</span>
-          </p>
-        </div>
-        <InviteForm token={token} email={invitation.email} />
-      </div>
-    </div>
+    <InviteAcceptView
+      token={token}
+      email={invitation.email}
+      role={invitation.role}
+      clinicName={invitation.clinics?.name || 'the clinic'}
+      expiresAt={invitation.expires_at}
+      existingAccount={existingAccount}
+    />
   )
 }

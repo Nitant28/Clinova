@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/db/supabase/service'
 import { requireSuperAdmin } from '@/lib/security/auth'
+import { PLAN_LIMITS, type PlanTier } from '@/lib/plans/limits'
 
 export async function POST(request: Request) {
   try {
@@ -21,20 +22,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Name and code (or subdomain) are required' }, { status: 400 })
     }
 
+    const planTier = typeof body.planTier === 'string' && body.planTier in PLAN_LIMITS ? (body.planTier as PlanTier) : null
+
     const supabase = createServiceClient()
 
     // 1. Insert clinic
-    const { data: clinic, error: clinicError } = await supabase
-      .from('clinics')
-      .insert({
-        name,
-        code: code.toUpperCase(),
-        address,
-        phone,
-        status: 'active'
-      })
-      .select()
-      .single()
+    const base = { name, code: code.toUpperCase(), address, phone, status: 'active' }
+    const plan = planTier
+      ? { plan_tier: planTier, monthly_consultation_quota: PLAN_LIMITS[planTier].monthlyConsultations, storage_quota_mb: PLAN_LIMITS[planTier].storageMb }
+      : {}
+    let { data: clinic, error: clinicError } = await supabase.from('clinics').insert({ ...base, ...plan }).select().single()
+    // Databases without the plan/quota columns (migration 007) still get the clinic, on the default plan.
+    if (clinicError && planTier && (clinicError.code === '42703' || clinicError.code === 'PGRST204')) {
+      ;({ data: clinic, error: clinicError } = await supabase.from('clinics').insert(base).select().single())
+    }
 
     if (clinicError) {
       if (clinicError.code === '23505') { // Unique constraint violation

@@ -6,6 +6,8 @@ export const MAX_PDF_BYTES = 15 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024
 export const MAX_VIDEO_DURATION_SECONDS = 180
 export const MAX_FILES_PER_REQUEST = 6
+/** Stay under Vercel serverless request body (~4.5 MB). Larger files use signed direct upload. */
+export const SERVERLESS_SAFE_UPLOAD_BYTES = 3 * 1024 * 1024
 export const STAGING_TTL_MS = 6 * 60 * 60 * 1000
 export const SIGNED_URL_TTL_SECONDS = 120
 

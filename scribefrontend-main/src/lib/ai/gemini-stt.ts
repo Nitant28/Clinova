@@ -1,16 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai'
-
-const STT_MODELS = [
-  process.env.GEMINI_STT_MODEL?.trim(),
-  'gemini-3.7-flash',
-  'gemini-flash-lite-latest',
-  'gemini-3.5-flash',
-  'gemini-3.6-flash',
-  'gemini-3.8-flash',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash',
-].filter((m, i, arr): m is string => !!m && arr.indexOf(m) === i)
+import { GEMINI_MEDIA_TIMEOUT_MS, geminiModelCandidates, geminiThinkingConfig } from '@/lib/ai/gemini-models'
 
 export const STT_PROMPT = `You are a medical consultation speech-to-text engine.
 
@@ -57,10 +46,22 @@ export async function transcribeAudioWithGemini(input: {
 
   const genAI = new GoogleGenerativeAI(apiKey)
   let lastError: Error | null = null
+  const deadline = Date.now() + 60_000
 
-  for (const modelName of STT_MODELS) {
+  for (const modelName of geminiModelCandidates('GEMINI_STT_MODEL')) {
+    const remaining = deadline - Date.now()
+    if (remaining < 2_000) break
     try {
-      const model = genAI.getGenerativeModel({ model: modelName })
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          generationConfig: {
+            temperature: 0,
+            ...({ thinkingConfig: geminiThinkingConfig(modelName) } as Record<string, unknown>),
+          },
+        },
+        { timeout: Math.min(GEMINI_MEDIA_TIMEOUT_MS, remaining) },
+      )
       const result = await model.generateContent({
         contents: [
           {

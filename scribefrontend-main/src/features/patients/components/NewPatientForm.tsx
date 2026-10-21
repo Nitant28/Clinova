@@ -2,28 +2,32 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { AlertTriangle, Loader2, UserPlus } from 'lucide-react'
+import DobField from '@/components/forms/DobField'
+import { validateDateOfBirth } from '@/lib/clinical/age'
 
 type Props = { doctorId: string; clinicId: string }
 
-export default function NewPatientForm({ doctorId: _doctorId, clinicId: _clinicId }: Props) {
+type Duplicate = {
+  id: string
+  fullName: string
+  phone?: string
+  patientNumber?: number
+  chiefComplaint?: string
+}
+
+export default function NewPatientForm(_props: Props) {
   const router = useRouter()
   const inFlight = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [duplicateMatch, setDuplicateMatch] = useState<{
-    id: string
-    fullName: string
-    phone?: string
-    patientNumber?: number
-    chiefComplaint?: string
-  } | null>(null)
+  const [duplicateMatch, setDuplicateMatch] = useState<Duplicate | null>(null)
 
   const [form, setForm] = useState({
     full_name: '',
     chief_complaint: '',
     phone: '',
     date_of_birth: '',
-    age: '',
     gender: '' as '' | 'male' | 'female' | 'other',
     email: '',
   })
@@ -34,6 +38,11 @@ export default function NewPatientForm({ doctorId: _doctorId, clinicId: _clinicI
     setError('')
     if (!form.full_name.trim()) {
       setError('Patient name is required')
+      return
+    }
+    const dob = validateDateOfBirth(form.date_of_birth)
+    if (dob.ok === false) {
+      setError(dob.error)
       return
     }
 
@@ -47,26 +56,19 @@ export default function NewPatientForm({ doctorId: _doctorId, clinicId: _clinicI
           fullName: form.full_name.trim(),
           chiefComplaint: form.chief_complaint.trim() || undefined,
           phone: form.phone.trim() || undefined,
-          dateOfBirth: form.date_of_birth || undefined,
-          age: form.age ? Number(form.age) : undefined,
+          dateOfBirth: form.date_of_birth,
           gender: form.gender || undefined,
           email: form.email.trim() || undefined,
           force: forceCreate,
         }),
       })
-
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
 
       if (res.status === 409 && json.duplicateFound && json.existingPatient) {
         setDuplicateMatch(json.existingPatient)
-        setSaving(false)
-        inFlight.current = false
         return
       }
-
-      if (!res.ok || !json.patient?.id) {
-        throw new Error(json.error || 'Could not save patient')
-      }
+      if (!res.ok || !json.patient?.id) throw new Error(json.error || 'Could not save patient')
 
       router.push(`/patients/${json.patient.id}`)
       router.refresh()
@@ -79,131 +81,138 @@ export default function NewPatientForm({ doctorId: _doctorId, clinicId: _clinicI
   }
 
   return (
-    <div className="max-w-lg space-y-4">
+    <div className="space-y-5">
       {duplicateMatch && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 space-y-3 text-amber-200">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">⚠</span>
-            <h3 className="font-bold text-sm text-amber-100">Possible Existing Patient Found</h3>
-          </div>
-          <p className="text-xs text-amber-200/90 leading-relaxed">
-            A patient with matching details already exists in this clinic:
-          </p>
-          <div className="rounded-xl border border-amber-500/20 bg-slate-950/60 p-3 text-xs space-y-1 font-mono text-slate-200">
-            <div>Name: <span className="font-bold text-white">{duplicateMatch.fullName}</span></div>
-            {duplicateMatch.phone && <div>Phone: {duplicateMatch.phone}</div>}
-            {duplicateMatch.patientNumber && <div>Token: #{duplicateMatch.patientNumber}</div>}
-            {duplicateMatch.chiefComplaint && <div className="text-slate-400">Complaint: {duplicateMatch.chiefComplaint}</div>}
-          </div>
-          <div className="flex gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => router.push(`/patients/${duplicateMatch.id}`)}
-              className="flex-1 px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition"
-            >
-              Open Existing Patient
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDuplicateMatch(null)
-                save(undefined, true)
-              }}
-              className="px-3 py-2 rounded-xl bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold hover:bg-slate-700 transition"
-            >
-              Create New Anyway
-            </button>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5" role="alert">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-amber-950">This patient may already be registered</p>
+              <p className="mt-1 text-sm text-amber-900">
+                <span className="font-semibold">{duplicateMatch.fullName}</span>
+                {duplicateMatch.patientNumber ? ` · #${duplicateMatch.patientNumber}` : ''}
+                {duplicateMatch.phone ? ` · ${duplicateMatch.phone}` : ''}
+              </p>
+              {duplicateMatch.chiefComplaint && <p className="mt-0.5 text-xs text-amber-800">Last reason: {duplicateMatch.chiefComplaint}</p>}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => router.push(`/patients/${duplicateMatch.id}`)} className="btn-primary btn-sm">
+                  Open existing chart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDuplicateMatch(null)
+                    void save(undefined, true)
+                  }}
+                  className="btn-secondary btn-sm"
+                >
+                  Register as a new patient
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      <form onSubmit={(e) => save(e, false)} className="card space-y-4 p-5">
-        <div>
-          <label className="label">Full Name *</label>
-          <input
-            className="input"
-            value={form.full_name}
-            onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-            placeholder="e.g. Vikram Singh"
-            required
-          />
-        </div>
+      <form onSubmit={(e) => save(e, false)} className="card" noValidate>
+        <div className="card-body space-y-6">
+          <fieldset className="space-y-4">
+            <legend className="mb-1 font-display text-[15px] font-semibold text-ink">Identity</legend>
+            <div>
+              <label htmlFor="np-name" className="label">
+                Full name *
+              </label>
+              <input
+                id="np-name"
+                className="input"
+                autoComplete="off"
+                value={form.full_name}
+                onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                placeholder="e.g. Vikram Singh"
+                required
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <DobField id="new-patient-dob" value={form.date_of_birth} onChange={(value) => setForm({ ...form, date_of_birth: value })} />
+              <div>
+                <label htmlFor="np-gender" className="label">
+                  Sex
+                </label>
+                <select id="np-gender" className="input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as typeof form.gender })}>
+                  <option value="">Select</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
 
-        <div>
-          <label className="label">Chief Complaint / Problem</label>
-          <textarea
-            className="input min-h-[70px]"
-            rows={2}
-            value={form.chief_complaint}
-            onChange={(e) => setForm({ ...form, chief_complaint: e.target.value })}
-            placeholder="e.g. Nasal congestion and severe frontal headache"
-          />
-        </div>
+          <div className="divider" />
 
-        <div>
-          <label className="label">Phone</label>
-          <input
-            className="input"
-            value={form.phone}
-            onChange={(e) => setForm({ ...form, phone: e.target.value })}
-            placeholder="+91 99887 76655"
-          />
-        </div>
+          <fieldset className="space-y-4">
+            <legend className="mb-1 font-display text-[15px] font-semibold text-ink">Contact</legend>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="np-phone" className="label">
+                  Phone
+                </label>
+                <input
+                  id="np-phone"
+                  className="input"
+                  inputMode="tel"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="+91 99887 76655"
+                />
+              </div>
+              <div>
+                <label htmlFor="np-email" className="label">
+                  Email
+                </label>
+                <input
+                  id="np-email"
+                  type="email"
+                  className="input"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="name@example.com"
+                />
+              </div>
+            </div>
+          </fieldset>
 
-        <div className="grid grid-cols-2 gap-3">
+          <div className="divider" />
+
           <div>
-            <label className="label">Date of Birth</label>
-            <input
-              type="date"
-              className="input"
-              value={form.date_of_birth}
-              onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
+            <label htmlFor="np-reason" className="label">
+              Reason for visit <span className="font-normal text-subtle">(optional)</span>
+            </label>
+            <textarea
+              id="np-reason"
+              className="input min-h-[84px]"
+              rows={3}
+              value={form.chief_complaint}
+              onChange={(e) => setForm({ ...form, chief_complaint: e.target.value })}
+              placeholder="In the patient's words, e.g. blocked nose and frontal headache for two weeks"
             />
           </div>
-          <div>
-            <label className="label">Age</label>
-            <input
-              type="number"
-              min={1}
-              max={149}
-              className="input"
-              value={form.age}
-              placeholder="Years"
-              onChange={(e) => setForm({ ...form, age: e.target.value })}
-            />
-          </div>
+
+          {error && (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800" role="alert">
+              {error}
+            </p>
+          )}
         </div>
-
-        <div>
-          <label className="label">Gender</label>
-          <select
-            className="input"
-            value={form.gender}
-            onChange={(e) => setForm({ ...form, gender: e.target.value as typeof form.gender })}
-          >
-            <option value="">Select gender</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-            <option value="other">Other</option>
-          </select>
+        <div className="flex flex-col-reverse gap-2 border-t border-line bg-surface-raised px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+          <button type="button" className="btn-secondary" onClick={() => router.back()} disabled={saving}>
+            Cancel
+          </button>
+          <button type="submit" className="btn-primary" disabled={saving}>
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <UserPlus className="h-4 w-4" aria-hidden />}
+            {saving ? 'Registering…' : 'Register patient'}
+          </button>
         </div>
-
-        <div>
-          <label className="label">Email</label>
-          <input
-            type="email"
-            className="input"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            placeholder="patient@example.com"
-          />
-        </div>
-
-        {error && <p className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">{error}</p>}
-
-        <button type="submit" className="btn-primary w-full" disabled={saving}>
-          {saving ? 'Creating Patient...' : 'Create Patient'}
-        </button>
       </form>
     </div>
   )

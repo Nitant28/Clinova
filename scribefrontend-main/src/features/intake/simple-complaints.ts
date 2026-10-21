@@ -17,6 +17,17 @@ export const PATIENT_COMPLAINTS = {
     { id: 'smell_disturbance', en: 'Smell is reduced or changed' },
     { id: 'snoring', en: 'Snoring at night' },
   ],
+  throat: [
+    { id: 'sore_throat', en: 'Sore throat or throat pain' },
+    { id: 'difficulty_swallowing', en: 'Difficulty swallowing' },
+    { id: 'painful_swallowing', en: 'Pain while swallowing' },
+    { id: 'voice_change', en: 'Hoarse or changed voice' },
+    { id: 'foreign_body_sensation', en: 'Feeling of something stuck in the throat' },
+    { id: 'neck_swelling', en: 'Swelling or lump in the neck' },
+    { id: 'recurrent_throat_infections', en: 'Repeated throat infections' },
+  ],
 } as const
+
+export const INTAKE_REGIONS = Object.keys(PATIENT_COMPLAINTS) as Array<keyof typeof PATIENT_COMPLAINTS>
 
 export type IntakeRegion = keyof typeof PATIENT_COMPLAINTS

@@ -14,12 +14,36 @@ import {
 } from '@/lib/transcript/document'
 import { romanizeIndic } from '@/lib/transcript/romanize'
 import { SARVAM_REST_NO_DIARIZATION } from '@/lib/transcript/diarization'
-import { resultFromSarvamJson, transcribeWithSarvamBatch, type SarvamStructuredResult } from './batch-stt'
+import { networkCause, resultFromSarvamJson, transcribeWithSarvamBatch, type SarvamStructuredResult } from './batch-stt'
+import { STT_TOTAL_BUDGET_MS } from '@/lib/ai/stt-policy'
 
+/** REST transcribe: https://docs.sarvam.ai/api-reference-docs/speech-to-text/transcribe — diarization is Batch-only. */
 const SARVAM_STT_URL = 'https://api.sarvam.ai/speech-to-text'
 const SARVAM_MODEL = process.env.SARVAM_STT_MODEL?.trim() || 'saaras:v4'
 const MAX_RETRIES = 2
 const INITIAL_BACKOFF_MS = 1_000
+const REST_ATTEMPT_TIMEOUT_MS = 45_000
+/** Diarization (Batch) gets at most this share of the budget; REST translit keeps the rest. */
+const BATCH_BUDGET_SHARE = 0.55
+/** Sarvam's REST endpoint rejects audio longer than 30 s ("use the batch API"): real consultations are Batch-only. */
+const REST_MAX_AUDIO_SECONDS = 30
+/** Without a usable REST fallback, Batch may use more of the budget; the rest stays for the route's Gemini backup. */
+const LONG_AUDIO_BATCH_SHARE = 0.7
+const MIN_REST_WINDOW_MS = 8_000
+
+/**
+ * Conservative duration estimate from the upload size. The recorder sends ~32 kbps Opus (≈4 KB/s);
+ * WAV is at least 16 kHz 16-bit mono (32 KB/s). Unknown formats return null (treated as possibly short).
+ */
+export function estimateAudioSeconds(bytes: number, mimeType: string): number | null {
+  if (/webm|ogg|opus/i.test(mimeType)) return bytes / 4_000
+  if (/wav/i.test(mimeType)) return bytes / 32_000
+  return null
+}
+
+function isRestTooLong(err: unknown): boolean {
+  return err instanceof Error && /maximum limit of 30 seconds|use the batch api/i.test(err.message)
+}
 
 export function getSarvamApiKey(): string | null {
   const key = process.env.SARVAM_API_KEY?.trim()
@@ -31,7 +55,7 @@ function mapLanguageCode(code?: string): string | undefined {
   return code
 }
 
-function interpretSarvamError(status: number, body: string): Error {
+export function interpretSarvamError(status: number, body: string): Error {
   switch (status) {
     case 401:
     case 403:
@@ -53,7 +77,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function toDocument(result: SarvamStructuredResult): TranscriptDocument {
+/** Converts a Sarvam result (sync or background job) into the stored transcript document. */
+export function toDocument(result: SarvamStructuredResult): TranscriptDocument {
   const romanSegments = result.segments.map((seg) => {
     const roman = romanizeIndic(seg.text)
     return {
@@ -86,6 +111,7 @@ async function attemptRestTranscription(
   mimeType: string,
   languageCode: string | undefined,
   apiKey: string,
+  deadline: number,
 ): Promise<SarvamStructuredResult> {
   const audioBuffer = Buffer.from(base64Audio, 'base64')
   const ext = mimeType.includes('mp4') ? 'mp4' : mimeType.includes('ogg') ? 'ogg' : mimeType.includes('wav') ? 'wav' : 'webm'
@@ -100,8 +126,10 @@ async function attemptRestTranscription(
     formData.append('language_code', languageCode)
   }
 
+  const timeoutMs = Math.min(REST_ATTEMPT_TIMEOUT_MS, deadline - Date.now())
+  if (timeoutMs < 1_000) throw new Error('SARVAM_TIMEOUT: No time left for transcription')
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 60_000)
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const response = await fetch(SARVAM_STT_URL, {
@@ -136,7 +164,7 @@ async function attemptRestTranscription(
   } catch (err) {
     clearTimeout(timeoutId)
     if ((err as Error).name === 'AbortError') {
-      throw new Error('SARVAM_TIMEOUT: Request timed out after 60 seconds')
+      throw new Error(`SARVAM_TIMEOUT: Request timed out after ${Math.round(timeoutMs / 1000)} seconds`)
     }
     throw err
   }
@@ -147,12 +175,14 @@ async function restWithRetry(input: {
   mimeType: string
   languageCode?: string
   apiKey: string
+  deadline: number
 }): Promise<SarvamStructuredResult> {
   const langCode = mapLanguageCode(input.languageCode)
   let lastError: Error | null = null
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (attempt > 0 && input.deadline - Date.now() < MIN_REST_WINDOW_MS) break
     try {
-      return await attemptRestTranscription(input.base64, input.mimeType, langCode, input.apiKey)
+      return await attemptRestTranscription(input.base64, input.mimeType, langCode, input.apiKey, input.deadline)
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err))
       lastError = error
@@ -177,20 +207,48 @@ export async function transcribeWithSarvam(input: {
   if (!apiKey) throw new Error('SARVAM_NOT_CONFIGURED: SARVAM_API_KEY is not set')
   const audio = Buffer.from(input.base64, 'base64')
   const langCode = mapLanguageCode(input.languageCode)
+  const started = Date.now()
+  const deadline = started + STT_TOTAL_BUDGET_MS
+  const estimatedSeconds = estimateAudioSeconds(audio.length, input.mimeType)
+  // REST can only help short clips; for a longer recording Batch is the only Sarvam path.
+  const restCanHelp = estimatedSeconds === null || estimatedSeconds <= REST_MAX_AUDIO_SECONDS + 2
+  let batchFailure: string | null = null
 
-  try {
-    return await transcribeWithSarvamBatch({
-      audio,
-      mimeType: input.mimeType,
-      languageCode: langCode,
-      apiKey,
-      model: SARVAM_MODEL,
-    })
-  } catch (batchErr) {
-    console.warn('[sarvam/stt] Batch diarization unavailable, falling back to REST translit:', batchErr)
+  if ((process.env.SARVAM_DIARIZATION || 'batch').trim().toLowerCase() !== 'off') {
+    try {
+      return await transcribeWithSarvamBatch({
+        audio,
+        mimeType: input.mimeType,
+        languageCode: langCode,
+        apiKey,
+        model: SARVAM_MODEL,
+        deadline: started + Math.floor(STT_TOTAL_BUDGET_MS * (restCanHelp ? BATCH_BUDGET_SHARE : LONG_AUDIO_BATCH_SHARE)),
+      })
+    } catch (batchErr) {
+      const message = batchErr instanceof Error ? batchErr.message : ''
+      // Same key, same account: retrying over REST cannot fix an auth/quota rejection.
+      if (/SARVAM_AUTH_FAILED/.test(message)) throw batchErr
+      // Network failures carry only a stage and an error code (no bodies, URLs or audio).
+      const reason = message.startsWith('SARVAM_BATCH_NETWORK') ? message.slice(0, 80) : message.split(':')[0] || networkCause(batchErr)
+      batchFailure = reason
+      if (!restCanHelp) {
+        console.warn(`[sarvam/stt] Batch diarization failed (${reason}); recording is longer than REST allows`)
+        // A provider failure (not "audio rejected"), so the route may still use its backup provider.
+        throw new Error(`SARVAM_BATCH_FAILED: ${reason}; recording longer than ${REST_MAX_AUDIO_SECONDS}s needs Batch`)
+      }
+      console.warn(`[sarvam/stt] Batch diarization unavailable (${reason}); using REST translit`)
+    }
   }
 
-  return restWithRetry({ ...input, apiKey })
+  try {
+    return await restWithRetry({ ...input, apiKey, deadline })
+  } catch (restErr) {
+    // The size estimate can be off; REST refusing a long recording is still a provider failure, not bad audio.
+    if (isRestTooLong(restErr)) {
+      throw new Error(`SARVAM_BATCH_FAILED: ${batchFailure ?? 'batch disabled'}; recording longer than ${REST_MAX_AUDIO_SECONDS}s needs Batch`)
+    }
+    throw restErr
+  }
 }
 
 export const sarvamSpeechToText: SpeechToTextProvider = {

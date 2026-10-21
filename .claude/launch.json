@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "design-preview",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd scribefrontend-main&& set DESIGN_PREVIEW=1&& set NEXT_DIST_DIR=.next-preview&& npx next dev -p 3100"],
+      "port": 3100
+    }
+  ]
+}

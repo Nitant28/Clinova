@@ -11,41 +11,38 @@ export default async function NewConsultationPage({
 }) {
   const ctx = await getAuthorizedClinicContext()
   const supabase = await createClient()
+  const patientId = searchParams.patient_id
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('full_name')
-    .eq('id', ctx.userId)
-    .maybeSingle()
+  // Independent reads run in parallel; patient and media are both clinic-scoped (and RLS-filtered).
+  const [patientResult, mediaResult] = await Promise.all([
+    patientId
+      ? supabase
+          .from('patients')
+          .select('id, full_name, age, date_of_birth, gender, phone, email, chief_complaint, known_allergies')
+          .eq('id', patientId)
+          .eq('clinic_id', ctx.clinicId)
+          .is('erased_at', null)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    patientId
+      ? supabase
+          .from('patient_media')
+          .select('id, file_name, mime_type, source, created_at')
+          .eq('patient_id', patientId)
+          .eq('clinic_id', ctx.clinicId)
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ])
 
-  let prefillPatient = null
-  let intakeMedia: Array<{ id: string; file_name: string | null; mime_type: string | null; storage_path: string }> = []
-  if (searchParams.patient_id) {
-    const { data } = await supabase
-      .from('patients')
-      .select('*')
-      .eq('id', searchParams.patient_id)
-      .eq('clinic_id', ctx.clinicId)
-      .maybeSingle()
-    prefillPatient = data
-    if (data?.id) {
-      const { data: media } = await supabase
-        .from('patient_media')
-        .select('id, file_name, mime_type, storage_path')
-        .eq('patient_id', data.id)
-        .eq('clinic_id', ctx.clinicId)
-        .order('created_at', { ascending: false })
-      intakeMedia = media ?? []
-    }
-  }
+  const prefillPatient = patientResult.data ?? null
 
   return (
     <ConsultationWizard
       doctorId={ctx.userId}
-      doctorName={profile?.full_name ?? 'Doctor'}
+      doctorName={ctx.userName ?? 'Doctor'}
       clinicId={ctx.clinicId}
       prefillPatient={prefillPatient}
-      intakeMedia={intakeMedia}
+      intakeMedia={prefillPatient ? mediaResult.data ?? [] : []}
     />
   )
 }

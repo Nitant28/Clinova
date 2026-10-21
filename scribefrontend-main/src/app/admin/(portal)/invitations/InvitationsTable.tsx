@@ -1,10 +1,12 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Badge } from '@/components/ui/Badge'
-import { StatusIndicator } from '@/components/ui/StatusIndicator'
+import { Ban, Mail, RefreshCw } from 'lucide-react'
+import { StatusPill } from '@/components/ui/StatusPill'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { ResultBanner } from '../doctors/DoctorsTable'
 
-interface Invitation {
+export interface Invitation {
   id: string
   email: string
   role: string
@@ -22,9 +24,6 @@ export default function InvitationsTable({ initialInvitations }: Props) {
   const [invitations, setInvitations] = useState<Invitation[]>(initialInvitations)
   const [loadingId, setLoadingId] = useState<string | null>(null)
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string; link?: string } | null>(null)
-  const [activatingInv, setActivatingInv] = useState<Invitation | null>(null)
-  const [newPassword, setNewPassword] = useState('')
-  const [activatingLoading, setActivatingLoading] = useState(false)
 
   function daysUntilExpiry(expires_at: string) {
     const now = new Date()
@@ -59,7 +58,7 @@ export default function InvitationsTable({ initialInvitations }: Props) {
 
       setBanner({
         type: 'success',
-        message: `Fresh invitation generated for ${inv.email}! Link copied to clipboard.`,
+        message: `New single-use link for ${inv.email} (previous link no longer works). Copied to clipboard — share it securely; no email is sent.`,
         link: fullUrl,
       })
 
@@ -81,220 +80,108 @@ export default function InvitationsTable({ initialInvitations }: Props) {
     }
   }
 
-  async function handleDirectActivate(e: React.FormEvent) {
-    e.preventDefault()
-    if (!activatingInv) return
-
-    setActivatingLoading(true)
+  async function handleRevoke(inv: Invitation) {
+    if (!window.confirm(`Revoke the invitation for ${inv.email}? The link will stop working.`)) return
+    setLoadingId(inv.id)
+    setBanner(null)
     try {
-      const res = await fetch('/api/admin/doctors/reset-password', {
+      const res = await fetch('/api/admin/invitations/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: activatingInv.email,
-          password: newPassword,
-        }),
+        body: JSON.stringify({ invitationId: inv.id }),
       })
-
-      const data = await res.json()
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to activate doctor')
-      }
-
-      setBanner({
-        type: 'success',
-        message: `Doctor account for ${activatingInv.email} is now ACTIVE with password: "${newPassword}". They can log in immediately at /login!`,
-      })
-      setActivatingInv(null)
-    } catch (err: any) {
-      setBanner({
-        type: 'error',
-        message: err.message || 'Direct activation failed',
-      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not revoke invitation')
+      setInvitations((prev) => prev.map((item) => (item.id === inv.id ? { ...item, status: 'cancelled' } : item)))
+      setBanner({ type: 'success', message: `Invitation for ${inv.email} revoked.` })
+    } catch (err) {
+      setBanner({ type: 'error', message: err instanceof Error ? err.message : 'Could not revoke invitation' })
     } finally {
-      setActivatingLoading(false)
+      setLoadingId(null)
     }
   }
 
   return (
-    <div className="space-y-4">
-      {/* Action Result Banner */}
-      {banner && (
-        <div
-          className={`p-4 rounded-xl border text-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm ${
-            banner.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
-        >
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold">{banner.type === 'success' ? '✓' : '⚠️'}</span>
-              <span>{banner.message}</span>
-            </div>
-            {banner.link && (
-              <div className="flex items-center gap-2 text-xs font-mono bg-white/70 p-2 rounded border border-emerald-300 select-all overflow-x-auto max-w-xl">
-                <span>{banner.link}</span>
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard.writeText(banner.link!)}
-                  className="px-2 py-0.5 rounded bg-emerald-600 text-white font-sans text-[11px] font-semibold hover:bg-emerald-700 shrink-0"
-                >
-                  Copy
-                </button>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={() => setBanner(null)}
-            className="text-xs font-semibold hover:underline opacity-70 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+    <div>
+      {banner && <ResultBanner banner={banner} onDismiss={() => setBanner(null)} />}
 
-      {/* Quick Password Set Modal */}
-      {activatingInv && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex justify-between items-start">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Directly Activate Doctor Account</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Set a password for <span className="font-semibold text-slate-700">{activatingInv.email}</span> so they can sign in immediately at /login.
-                </p>
-              </div>
-              <button
-                onClick={() => setActivatingInv(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
+      {invitations.length === 0 ? (
+        <EmptyState icon={<Mail className="h-5 w-5" aria-hidden />} title="No invitations yet" description="Invitations you create appear here with their status." />
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Invitee</th>
+                <th>Role</th>
+                <th>Clinic</th>
+                <th>Status</th>
+                <th>Expires</th>
+                <th className="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {invitations.map((inv) => {
+                const days = daysUntilExpiry(inv.expires_at)
+                const isExpired = inv.status === 'expired' || (inv.status === 'pending' && days <= 0)
+                const isLoading = loadingId === inv.id
+                const status = isExpired ? 'expired' : inv.status
 
-            <form onSubmit={handleDirectActivate} className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Doctor Login Password
-                </label>
-                <input
-                  type="text"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                  minLength={6}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  placeholder="e.g. 123456789"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setActivatingInv(null)}
-                  className="px-4 py-2 text-xs font-medium rounded-lg text-slate-600 hover:bg-slate-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={activatingLoading}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition disabled:opacity-50"
-                >
-                  {activatingLoading ? 'Activating…' : 'Set Password & Activate'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-line">
-          <thead className="bg-surface-raised">
-            <tr>
-              <th className="py-3.5 pl-6 pr-3 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Name</th>
-              <th className="px-3 py-3.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Email</th>
-              <th className="px-3 py-3.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Role</th>
-              <th className="px-3 py-3.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Clinic</th>
-              <th className="px-3 py-3.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Status</th>
-              <th className="px-3 py-3.5 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Expires</th>
-              <th className="pr-6 py-3.5 text-right text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line bg-white">
-            {invitations.map((inv) => {
-              const days = daysUntilExpiry(inv.expires_at)
-              const isExpired = inv.status === 'expired' || days <= 0
-              const isLoading = loadingId === inv.id
-
-              return (
-                <tr key={inv.id} className="hover:bg-surface-raised/80 transition-colors">
-                  <td className="py-3.5 pl-6 pr-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="h-8 w-8 rounded-full bg-brand-100 flex items-center justify-center text-brand-700 text-xs font-semibold">
-                        {inv.email.substring(0, 2).toUpperCase()}
+                return (
+                  <tr key={inv.id}>
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600 ring-2 ring-white">
+                          <Mail className="h-4 w-4" aria-hidden />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-ink">{inv.email}</p>
+                          <p className="text-xs text-muted">Created {new Date(inv.created_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}</p>
+                        </div>
                       </div>
-                      <span className="font-medium text-ink text-sm">{inv.email.split('@')[0]}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-3.5 text-sm text-muted">{inv.email}</td>
-                  <td className="px-3 py-3.5">
-                    <span className="text-sm capitalize text-ink font-medium">{inv.role}</span>
-                  </td>
-                  <td className="px-3 py-3.5 text-sm text-muted">{inv.clinics?.name || '—'}</td>
-                  <td className="px-3 py-3.5">
-                    <Badge variant={
-                      inv.status === 'accepted' ? 'green' :
-                      inv.status === 'pending' ? 'amber' :
-                      inv.status === 'expired' ? 'red' : 'gray'
-                    }>
-                      <StatusIndicator
-                        status={inv.status === 'accepted' ? 'active' : inv.status === 'pending' ? 'waiting' : 'error'}
-                        className="mr-1"
-                        pulse={inv.status === 'pending'}
-                      />
-                      <span className="capitalize">{inv.status}</span>
-                    </Badge>
-                  </td>
-                  <td className="px-3 py-3.5 text-sm">
-                    {isExpired ? (
-                      <span className="text-red-500 text-xs font-medium">Expired</span>
-                    ) : (
-                      <span className={`text-xs font-medium ${days <= 2 ? 'text-amber-600' : 'text-muted'}`}>
-                        {days} day{days !== 1 ? 's' : ''}
-                      </span>
-                    )}
-                  </td>
-                  <td className="pr-6 py-3.5 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => handleResend(inv)}
-                        disabled={isLoading}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 border border-brand-200 transition disabled:opacity-50"
-                      >
-                        {isLoading ? 'Generating…' : 'Resend & Copy Link'}
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setActivatingInv(inv)
-                          setNewPassword('')
-                        }}
-                        className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200 transition"
-                        title="Set password directly"
-                      >
-                        Set Password
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+                    </td>
+                    <td className="capitalize">{inv.role}</td>
+                    <td>{inv.clinics?.name || '—'}</td>
+                    <td>
+                      <StatusPill status={status.toUpperCase()} label={status.charAt(0).toUpperCase() + status.slice(1)} />
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {inv.status !== 'pending' && !isExpired ? (
+                        <span className="text-xs text-subtle">—</span>
+                      ) : isExpired ? (
+                        <span className="text-xs font-medium text-rose-600">Expired</span>
+                      ) : (
+                        <span className={`text-xs font-medium ${days <= 2 ? 'text-amber-700' : 'text-muted'}`}>
+                          in {days} day{days !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-right">
+                      {(inv.status === 'pending' || inv.status === 'expired') && (
+                        <div className="flex items-center justify-end gap-2">
+                          <button type="button" onClick={() => handleResend(inv)} disabled={isLoading} className="btn-secondary btn-sm">
+                            <RefreshCw className={isLoading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} aria-hidden />
+                            {isLoading ? 'Working…' : 'New link'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRevoke(inv)}
+                            disabled={isLoading}
+                            className="btn btn-sm border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden />
+                            Revoke
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

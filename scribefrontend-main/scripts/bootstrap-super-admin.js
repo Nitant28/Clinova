@@ -2,26 +2,42 @@ require('dotenv').config({ path: '.env.local' })
 require('dotenv').config({ path: '.env' })
 const { createClient } = require('@supabase/supabase-js')
 
+function validateBootstrapAdminEnv(env) {
+  const email = (env.BOOTSTRAP_ADMIN_EMAIL || '').trim()
+  const password = (env.BOOTSTRAP_ADMIN_PASSWORD || '').trim()
+  if (!email) return { ok: false, code: 'missing_email' }
+  if (!password) return { ok: false, code: 'missing_password' }
+  if (password.length < 8) return { ok: false, code: 'password_too_short' }
+  return { ok: true, email: email.toLowerCase(), password }
+}
+
 async function bootstrap() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  const email = process.env.BOOTSTRAP_ADMIN_EMAIL || 'admin@medikiosk.internal'
-  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD || 'SuperAdmin@MediKiosk2026!'
+  const admin = validateBootstrapAdminEnv(process.env)
 
   console.log('=== MEDIKIOSK SUPER ADMIN BOOTSTRAP ===')
-  console.log('Supabase URL:', supabaseUrl)
-  console.log('Target Email:', email)
 
   if (!supabaseUrl || !serviceKey) {
     console.error('ERROR: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in .env.local')
     process.exit(1)
   }
+  if (!admin.ok) {
+    if (admin.code === 'password_too_short') {
+      console.error('ERROR: BOOTSTRAP_ADMIN_PASSWORD must be at least 8 characters. No default password is used.')
+    } else {
+      console.error('ERROR: BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be set. No default password is allowed.')
+    }
+    process.exit(1)
+  }
+  const email = admin.email
+  const password = admin.password
 
   const supabase = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 
-  console.log(`Checking existing account for: ${email}...`)
+  console.log('Checking for an existing Super Admin account...')
 
   const { data: usersData, error: listError } = await supabase.auth.admin.listUsers()
   if (listError) {
@@ -47,7 +63,7 @@ async function bootstrap() {
     }
     userId = existingUser.id
   } else {
-    console.log(`Creating new Supabase Auth user: ${email}...`)
+    console.log('Creating new Super Admin auth user...')
     const { data: newUser, error: createError } = await supabase.auth.admin.createUser({
       email,
       password,
@@ -90,12 +106,13 @@ async function bootstrap() {
 
   console.log('\nSUCCESS! Super Admin provisioned:')
   console.log('User ID:      ', userId)
-  console.log('Email:        ', email)
+  console.log('Email configured: yes')
   console.log('Platform Role: super_admin')
   console.log('Account Status: active\n')
 }
 
 bootstrap().catch((err) => {
-  console.error('Bootstrap fatal error:', err)
+  const message = err instanceof Error ? err.message : 'unknown error'
+  console.error('Bootstrap fatal error:', message)
   process.exit(1)
 })

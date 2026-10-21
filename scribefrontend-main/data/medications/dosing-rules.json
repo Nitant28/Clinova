@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "description": "Clinically approved dose-calculation rules. Intentionally empty: no rule may be added without the governance block (approvedBy, approvedAt, source). See README.md.",
+  "rules": []
+}

@@ -33,5 +33,8 @@ export type TranscriptResult =
       consultationId?: string
       diarizationAvailable?: boolean
       diarizationLimitation?: string | null
+      provider?: string
+      fallbackUsed?: boolean
+      fallbackNote?: string | null
     }
-  | { status: 'failed'; errorCode: string; errorMessage: string }
+  | { status: 'failed'; errorCode: string; errorMessage: string; retryAllowed?: boolean }

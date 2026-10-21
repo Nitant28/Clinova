@@ -5,6 +5,8 @@ export type ObjectStore = {
   upload: (path: string, bytes: Buffer, contentType: string) => Promise<void>
   remove: (path: string) => Promise<void>
   signedUrl: (path: string, expiresIn?: number) => Promise<string>
+  createSignedUpload: (path: string) => Promise<{ signedUrl: string; token: string; path: string }>
+  download: (path: string) => Promise<Buffer>
 }
 
 export function createSupabaseObjectStore(bucket = PATIENT_MEDIA_BUCKET): ObjectStore {
@@ -27,6 +29,20 @@ export function createSupabaseObjectStore(bucket = PATIENT_MEDIA_BUCKET): Object
         throw new Error(`Could not issue media URL: ${error?.message || 'unknown'}`)
       }
       return data.signedUrl
+    },
+    async createSignedUpload(path) {
+      const { data, error } = await supabase.storage.from(bucket).createSignedUploadUrl(path)
+      if (error || !data?.signedUrl || !data.token) {
+        throw new Error(`Could not issue upload URL: ${error?.message || 'unknown'}`)
+      }
+      return { signedUrl: data.signedUrl, token: data.token, path: data.path || path }
+    },
+    async download(path) {
+      const { data, error } = await supabase.storage.from(bucket).download(path)
+      if (error || !data) {
+        throw new Error(`Could not read uploaded object: ${error?.message || 'unknown'}`)
+      }
+      return Buffer.from(await data.arrayBuffer())
     },
   }
 }

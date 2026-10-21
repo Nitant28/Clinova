@@ -1,3 +1,4 @@
+import { MAX_JOB_AUDIO_BYTES } from '../limits'
 import { requestMicrophoneStream, stopMediaStream } from './audio-permissions'
 import { VoiceError } from '../errors'
 
@@ -23,6 +24,13 @@ export function assembleRecordingBlob(chunks: Blob[], mimeType: string): Blob {
 
 export const MIN_RECORDING_BYTES = 500
 export const DEFAULT_TIMESLICE_MS = 1_000
+/**
+ * Speech-grade Opus (~4 KB/s): a 30-minute consultation is ~7 MB. Browser defaults (~128 kbps)
+ * would be four times larger for no transcription benefit.
+ */
+export const SPEECH_AUDIO_BITS_PER_SECOND = 32_000
+/** Largest recording the app will transcribe (direct-to-storage background job). */
+export const MAX_UPLOAD_RECORDING_BYTES = MAX_JOB_AUDIO_BYTES
 
 export interface AudioRecorder {
   start(): Promise<void>
@@ -49,7 +57,9 @@ export type AudioRecorderDeps = {
 }
 
 function defaultCreateMediaRecorder(stream: MediaStream, mimeType: string): MediaRecorderLike {
-  return new MediaRecorder(stream, mimeType ? { mimeType } : {}) as unknown as MediaRecorderLike
+  const options: MediaRecorderOptions = { audioBitsPerSecond: SPEECH_AUDIO_BITS_PER_SECOND }
+  if (mimeType) options.mimeType = mimeType
+  return new MediaRecorder(stream, options) as unknown as MediaRecorderLike
 }
 
 /**

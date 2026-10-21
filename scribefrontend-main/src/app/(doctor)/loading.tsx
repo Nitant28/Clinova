@@ -1,13 +1,31 @@
 export default function DoctorLoading() {
   return (
-    <div className="p-6 lg:p-10 max-w-7xl mx-auto space-y-6" aria-busy="true">
-      <div className="h-8 w-56 rounded-lg bg-slate-800 animate-pulse" />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="page" aria-busy="true" aria-label="Loading">
+      <div className="mb-8 space-y-3">
+        <div className="skeleton h-3 w-32" />
+        <div className="skeleton h-8 w-72" />
+        <div className="skeleton h-4 w-96 max-w-full" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-24 rounded-2xl bg-slate-800/80 animate-pulse" />
+          <div key={i} className="card space-y-4 p-5">
+            <div className="skeleton h-3 w-24" />
+            <div className="skeleton h-8 w-16" />
+            <div className="skeleton h-3 w-32" />
+          </div>
         ))}
       </div>
-      <div className="h-64 rounded-2xl bg-slate-800/60 animate-pulse" />
+      <div className="card mt-6 space-y-3 p-6">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-4">
+            <div className="skeleton h-9 w-9 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <div className="skeleton h-3 w-1/3" />
+              <div className="skeleton h-3 w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

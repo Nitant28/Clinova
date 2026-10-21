@@ -22,8 +22,10 @@ export default function LanguageSwitcher({
             type="button"
             onClick={() => onChange(locale)}
             className={cn(
-              'rounded-full border px-3 py-1.5 text-xs font-medium',
-              value === locale ? 'border-brand-700 bg-brand-800 text-white' : 'border-line bg-white text-ink hover:bg-canvas',
+              'rounded-full border px-3.5 py-1.5 text-xs font-semibold transition',
+              value === locale
+                ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
+                : 'border-line-strong bg-white text-ink-soft hover:border-brand-200 hover:text-brand-700',
             )}
           >
             {LOCALE_LABELS[locale]}

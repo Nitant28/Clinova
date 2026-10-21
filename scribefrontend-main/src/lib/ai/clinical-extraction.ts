@@ -29,11 +29,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai'
 import { getGeminiApiKey } from '@/lib/ai/gemini-stt'
 import { retrieveKnowledgeContext, type KnowledgeItem } from '@/lib/ai/knowledge-base'
-
-const EXTRACTION_MODEL =
-  process.env.GEMINI_EXTRACTION_MODEL?.trim() ||
-  process.env.GEMINI_ANALYZE_MODEL?.trim() ||
-  'gemini-3.7-flash'
+import { GEMINI_TEXT_TIMEOUT_MS, geminiModelCandidates, geminiThinkingConfig } from '@/lib/ai/gemini-models'
 
 /**
  * Structured output schema for clinical extraction.
@@ -281,21 +277,26 @@ export async function extractClinicalData(
   }
 
   const genAI = new GoogleGenerativeAI(apiKey)
-  const models = [EXTRACTION_MODEL, 'gemini-3.7-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'].filter(
-    (m, i, arr) => arr.indexOf(m) === i,
-  )
+  const models = geminiModelCandidates('GEMINI_EXTRACTION_MODEL', 'GEMINI_ANALYZE_MODEL')
+  const deadline = Date.now() + 40_000
 
   const userContent = buildExtractionPrompt(input)
 
   for (const modelName of models) {
+    const remaining = deadline - Date.now()
+    if (remaining < 1_500) break
     try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            ...({ thinkingConfig: geminiThinkingConfig(modelName) } as Record<string, unknown>),
+          },
         },
-      })
+        { timeout: Math.min(GEMINI_TEXT_TIMEOUT_MS, remaining) },
+      )
 
       const result = await model.generateContent({
         contents: [{ role: 'user', parts: [{ text: SYSTEM_PROMPT + '\n\n' + userContent }] }],

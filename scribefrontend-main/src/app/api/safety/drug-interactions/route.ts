@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getAuthorizedClinicContext } from '@/lib/security/auth'
 
 export type DrugInteraction = {
   severity: 'minor' | 'moderate' | 'major' | 'unknown'
@@ -18,6 +19,13 @@ function normalize(s: string): string {
 }
 
 export async function POST(req: Request) {
+  // Patient allergies/conditions are sent here, so only authenticated clinic members may call it.
+  try {
+    await getAuthorizedClinicContext()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unauthorized'
+    return NextResponse.json({ error: message }, { status: message.startsWith('Forbidden') ? 403 : 401 })
+  }
   try {
     let body: {
       medications?: string[]

@@ -5,8 +5,16 @@ import { buildContextText, ConsultationBody } from '@/features/summaries/service
 import { debugLog, debugUpdate } from '@/lib/logging/debug-logger'
 import { guardAiConsent } from '@/lib/security/api-consent-guard'
 import { logAudit } from '@/lib/security/audit'
+import {
+  GEMINI_MEDIA_TIMEOUT_MS,
+  GEMINI_TEXT_TIMEOUT_MS,
+  geminiModelCandidates,
+  geminiThinkingConfig,
+  withGeminiModels,
+} from '@/lib/ai/gemini-models'
 
-const MODEL = process.env.GEMINI_ANALYZE_MODEL?.trim() || 'gemini-3.7-flash'
+export const maxDuration = 60
+export const dynamic = 'force-dynamic'
 
 const SYSTEM_PROMPT = `You are an experienced ENT (Ear, Nose, Throat) clinical assistant. You are given a consultation transcript, verified symptom history, and optionally one or more clinical images.
 
@@ -31,48 +39,55 @@ Rules:
 - Write in formal clinical note style.
 - Be precise and concise — no padding.
 - If no images are provided, base your analysis on history and transcript only.
-- Do not invent symptoms or findings not supported by the inputs.`
+- Do not invent symptoms or findings not supported by the inputs.
+- Information that is not mentioned is unknown, not absent. Say "not documented" rather than assuming a negative.`
 
-async function callGemini(body: ConsultationBody): Promise<string> {
+async function callGemini(body: ConsultationBody): Promise<{ text: string; model: string }> {
   const apiKey = getGeminiApiKey()
   if (!apiKey) throw new Error('GEMINI_API_KEY not set')
 
   const genAI = new GoogleGenerativeAI(apiKey)
   const contextText = buildContextText(body)
+  const imageCount = body.images?.length ?? 0
   const t0 = Date.now()
+  // Debug log records sizes only — never transcript or history text.
   const logId = debugLog({
     type: 'llm-request',
-    label: `Gemini — analyze-consultation (${MODEL})`,
-    data: { model: MODEL, system: SYSTEM_PROMPT, user: contextText, imageCount: body.images?.length ?? 0 },
+    label: 'Gemini — analyze-consultation',
+    data: { contextChars: contextText.length, imageCount },
   })
 
   const parts: Part[] = [{ text: SYSTEM_PROMPT }]
-
-  if (body.images && body.images.length > 0) {
-    for (const img of body.images) {
-      parts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } })
-    }
+  for (const img of body.images ?? []) {
+    parts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } })
   }
-
   parts.push({ text: contextText })
 
-  const candidateModels = process.env.NODE_ENV === 'test'
-    ? [MODEL]
-    : [MODEL, 'gemini-3.7-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'].filter((m, i, arr) => arr.indexOf(m) === i)
-  let lastErr: unknown
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({ model: modelName })
+  const candidates = geminiModelCandidates('GEMINI_ANALYZE_MODEL')
+  const outcome = await withGeminiModels(
+    process.env.NODE_ENV === 'test' ? candidates.slice(0, 1) : candidates,
+    async (modelName, timeout) => {
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          generationConfig: { ...({ thinkingConfig: geminiThinkingConfig(modelName) } as Record<string, unknown>) },
+        },
+        { timeout },
+      )
       const result = await model.generateContent({ contents: [{ role: 'user', parts }] })
       const text = result.response.text()
-      debugUpdate(logId, { type: 'llm-response', durationMs: Date.now() - t0, status: 200, data: { model: modelName, response: text?.slice(0, 500) } })
-      if (!text) throw new Error('Empty response from Gemini')
-      return text
-    } catch (err) {
-      lastErr = err
-    }
-  }
-  throw lastErr || new Error('All Gemini models failed')
+      return text?.trim() ? text : null
+    },
+    { deadlineMs: 50_000, perAttemptMs: imageCount ? GEMINI_MEDIA_TIMEOUT_MS : GEMINI_TEXT_TIMEOUT_MS },
+  )
+  debugUpdate(logId, {
+    type: 'llm-response',
+    durationMs: Date.now() - t0,
+    status: outcome ? 200 : 503,
+    data: { model: outcome?.model ?? null, responseChars: outcome?.value.length ?? 0 },
+  })
+  if (!outcome) throw new Error('All Gemini models failed or timed out')
+  return { text: outcome.value, model: outcome.model }
 }
 
 export async function POST(req: NextRequest) {
@@ -87,25 +102,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'transcript or verifiedSymptoms required' }, { status: 400 })
   }
 
-  const patientId = (body as { patientId?: unknown }).patientId
-  const guard = await guardAiConsent(patientId, 'cross_border_ai')
+  const { patientId, consultationId } = body as { patientId?: unknown; consultationId?: unknown }
+  const guard = await guardAiConsent(patientId, 'cross_border_ai', { consultationId })
   if (guard.ok === false) return guard.response
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const analysis = await callGemini(body)
-      await logAudit(guard.supabase, guard.userId, {
-        action: 'ai_process', resourceType: 'consultation', patientId: patientId as string,
-        metadata: { route: 'analyze-consultation', provider: 'gemini', imageCount: body.images?.length ?? 0 },
-      })
-      return NextResponse.json({ analysis })
-    } catch (err) {
-      if (attempt === 1) {
-        console.error('[analyze-consultation] error:', err)
-        return NextResponse.json({ error: 'analysis unavailable' }, { status: 500 })
-      }
-    }
+  try {
+    const { text, model } = await callGemini(body)
+    await logAudit(guard.supabase, guard.userId, {
+      action: 'ai_process',
+      resourceType: 'consultation',
+      resourceId: guard.consultation?.id ?? null,
+      patientId: guard.patient.id,
+      metadata: { route: 'analyze-consultation', provider: 'gemini', model, imageCount: body.images?.length ?? 0 },
+    })
+    return NextResponse.json({ analysis: text, provider: 'gemini', model, ai_generated: true })
+  } catch (err) {
+    console.error('[analyze-consultation] unavailable:', err instanceof Error ? err.message.slice(0, 120) : 'unknown')
+    return NextResponse.json(
+      {
+        error: 'AI clinical analysis is unavailable right now. You can continue documenting manually and retry later.',
+        code: 'llm_unavailable',
+      },
+      { status: 503 },
+    )
   }
-
-  return NextResponse.json({ error: 'analysis unavailable' }, { status: 500 })
 }

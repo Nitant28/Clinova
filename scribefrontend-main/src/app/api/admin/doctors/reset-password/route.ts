@@ -1,134 +1,59 @@
 import { NextResponse } from 'next/server'
+import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/db/supabase/service'
+import { getRequiredPublicEnv } from '@/lib/config/env'
 import { requireSuperAdmin } from '@/lib/security/auth'
 
+export const dynamic = 'force-dynamic'
+
+/**
+ * Super Admin "reset password" = send the account owner a self-service recovery email.
+ *
+ * The former behaviour (admin types a new password for any doctor, shown back in plaintext) let a
+ * platform administrator sign in as a clinician and read patient records, defeating PHI separation.
+ * Setting passwords on behalf of users is therefore refused.
+ */
 export async function POST(request: Request) {
   try {
     const context = await requireSuperAdmin()
-    if (context.platformRole !== 'super_admin') {
-      return NextResponse.json({ error: 'Unauthorized: Only platform administrators can reset doctor passwords' }, { status: 403 })
+    const body = await request.json().catch(() => ({}))
+    if (body && typeof body === 'object' && 'password' in body) {
+      return NextResponse.json(
+        { error: 'Administrators cannot set user passwords. Send a reset email instead.', code: 'password_setting_disabled' },
+        { status: 410 },
+      )
+    }
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    if (!email) return NextResponse.json({ error: 'email is required' }, { status: 400 })
+
+    const admin = createServiceClient()
+    const { data: profile } = await admin.from('profiles').select('id, platform_role').eq('email', email).maybeSingle()
+    if (!profile) return NextResponse.json({ error: 'No account exists for this email. Send an invitation instead.' }, { status: 404 })
+    if (profile.platform_role === 'super_admin') {
+      return NextResponse.json({ error: 'Use the bootstrap procedure for platform administrator accounts.' }, { status: 409 })
     }
 
-    const body = await request.json()
-    const { email, password } = body
-
-    if (!email || !password) {
-      return NextResponse.json({ error: 'Email and new password are required' }, { status: 400 })
+    const env = getRequiredPublicEnv()
+    const origin = process.env.NEXT_PUBLIC_APP_URL?.trim() || new URL(request.url).origin
+    const anon = createSupabaseClient(env.supabaseUrl, env.supabaseAnonKey, { auth: { persistSession: false } })
+    const { error } = await anon.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/reset-password` })
+    if (error) {
+      return NextResponse.json({ error: 'The reset email could not be sent. Check the Supabase email configuration.' }, { status: 502 })
     }
 
-    if (typeof password !== 'string' || password.length < 6) {
-      return NextResponse.json({ error: 'Password must be at least 6 characters long' }, { status: 400 })
-    }
-
-    const supabaseAdmin = createServiceClient()
-
-    // 1. Find profile by email
-    const { data: profile, error: profErr } = await supabaseAdmin
-      .from('profiles')
-      .select('id, email, full_name')
-      .eq('email', email.trim().toLowerCase())
-      .maybeSingle()
-
-    let targetUserId = profile?.id
-
-    if (!targetUserId) {
-      // Find in auth users
-      const { data: authUsers } = await supabaseAdmin.auth.admin.listUsers()
-      const found = authUsers?.users?.find((u: any) => u.email?.toLowerCase() === email.trim().toLowerCase())
-      if (found) targetUserId = found.id
-    }
-
-    if (!targetUserId) {
-      // Check if there is a pending invitation for this doctor
-      const { data: pendingInv } = await supabaseAdmin
-        .from('invitations')
-        .select('*')
-        .eq('email', email.trim().toLowerCase())
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-      if (pendingInv) {
-        // Create user directly in Supabase Auth
-        const { data: newAuth, error: createErr } = await supabaseAdmin.auth.admin.createUser({
-          email: pendingInv.email.toLowerCase(),
-          password,
-          email_confirm: true,
-          user_metadata: { full_name: pendingInv.email.split('@')[0] },
-        })
-
-        if (createErr || !newAuth?.user) {
-          throw new Error(createErr?.message || 'Failed to create doctor account')
-        }
-
-        targetUserId = newAuth.user.id
-
-        // Upsert profile
-        await supabaseAdmin.from('profiles').upsert({
-          id: targetUserId,
-          email: pendingInv.email.toLowerCase(),
-          full_name: pendingInv.email.split('@')[0],
-          role: pendingInv.role || 'doctor',
-          platform_role: 'none',
-          account_status: 'active',
-          updated_at: new Date().toISOString(),
-        })
-
-        // Add to clinic_members
-        if (pendingInv.clinic_id) {
-          await supabaseAdmin.from('clinic_members').insert({
-            clinic_id: pendingInv.clinic_id,
-            user_id: targetUserId,
-            role: pendingInv.role || 'doctor',
-          })
-        }
-
-        // Mark invitation accepted
-        await supabaseAdmin
-          .from('invitations')
-          .update({
-            status: 'accepted',
-            accepted_by: targetUserId,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', pendingInv.id)
-      } else {
-        return NextResponse.json({ error: `User with email ${email} not found` }, { status: 404 })
-      }
-    } else {
-      // 2. Update password in Supabase Auth for existing user
-      const { error: authUpdateErr } = await supabaseAdmin.auth.admin.updateUserById(targetUserId, {
-        password,
-        email_confirm: true,
-      })
-
-      if (authUpdateErr) {
-        throw authUpdateErr
-      }
-
-      // 3. Ensure profile account_status is active
-      await supabaseAdmin
-        .from('profiles')
-        .update({ account_status: 'active', updated_at: new Date().toISOString() })
-        .eq('id', targetUserId)
-    }
-
-    // 4. Audit log
-    await supabaseAdmin.from('audit_logs').insert({
+    await admin.from('audit_logs').insert({
       actor_id: context.userId,
       actor_role: 'super_admin',
-      action: 'reset_doctor_password',
-      resource_type: 'doctor',
-      resource_id: targetUserId,
-      metadata: { email, reset_by: context.userId, at: new Date().toISOString() },
+      action: 'send_password_reset',
+      resource_type: 'system',
+      resource_id: profile.id,
+      metadata: { target_user: profile.id },
     })
 
-    return NextResponse.json({
-      success: true,
-      message: `Password successfully updated for ${email}. Doctor can now log in immediately.`,
-    })
-  } catch (error: any) {
-    console.error('Error resetting doctor password:', error)
-    return NextResponse.json({ error: error?.message || 'Failed to reset password' }, { status: 500 })
+    return NextResponse.json({ success: true, message: `A password reset email was sent to ${email}.` })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to send reset email'
+    const status = message.includes('Unauthorized') ? 401 : message.includes('Forbidden') ? 403 : 500
+    return NextResponse.json({ error: status === 500 ? 'Failed to send reset email' : message }, { status })
   }
 }

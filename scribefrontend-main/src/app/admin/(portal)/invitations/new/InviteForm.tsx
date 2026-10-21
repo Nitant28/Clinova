@@ -3,240 +3,175 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { AlertCircle, Check, CheckCircle2, Copy, Link2, Loader2, Plus } from 'lucide-react'
 
-export default function InviteForm({ clinics }: { clinics: any[] }) {
+type ClinicOption = { id: string; name: string }
+
+export default function InviteForm({ clinics, defaultClinicId }: { clinics: ClinicOption[]; defaultClinicId?: string | null }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [doctorName, setDoctorName] = useState('')
-  const [targetEmail, setTargetEmail] = useState('')
   const [copied, setCopied] = useState(false)
-  const [successLink, setSuccessLink] = useState<string | null>(null)
+  const [created, setCreated] = useState<{ link: string; email: string; expiresAt: string | null; clinicName: string } | null>(null)
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setLoading(true)
     setError(null)
-    setSuccessLink(null)
 
     const formData = new FormData(event.currentTarget)
-    const emailVal = formData.get('email') as string
-    const docNameVal = formData.get('doctorName') as string || 'Doctor'
-    setTargetEmail(emailVal)
-    setDoctorName(docNameVal)
-
-    const data = {
-      email: emailVal,
-      doctorName: docNameVal,
-      clinicId: formData.get('clinicId') as string,
-      role: formData.get('role') as string,
-      createdBy: 'Super Admin',
-    }
+    const email = String(formData.get('email') || '')
+    const clinicId = String(formData.get('clinicId') || '')
 
     try {
       const res = await fetch('/api/admin/invitations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ email, clinicId, role: formData.get('role') }),
       })
-
       const result = await res.json()
-      
-      if (!res.ok) {
-        throw new Error(result.error || 'Failed to generate invitation token')
-      }
+      if (!res.ok) throw new Error(result.error || 'Failed to generate invitation')
 
-      setSuccessLink(`${window.location.origin}/invite/${result.invitation.token}`)
+      setCreated({
+        link: `${window.location.origin}/invite/${result.invitation.token}`,
+        email,
+        expiresAt: result.invitation.expires_at ?? null,
+        clinicName: clinics.find((c) => c.id === clinicId)?.name ?? 'the clinic',
+      })
       router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'An error occurred while creating invitation.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An error occurred while creating the invitation.')
     } finally {
       setLoading(false)
     }
   }
 
-  const handleCopy = () => {
-    if (!successLink) return
-    navigator.clipboard.writeText(successLink)
+  function handleCopy() {
+    if (!created) return
+    void navigator.clipboard.writeText(created.link)
     setCopied(true)
-    setTimeout(() => setCopied(false), 3000)
+    setTimeout(() => setCopied(false), 2500)
   }
 
-  return (
-    <div className="space-y-6 max-w-xl mx-auto">
-      <div className="flex items-center justify-between border-b border-line pb-4">
-        <div>
-          <Link href="/admin/invitations" className="text-xs font-semibold text-brand-600 hover:text-brand-800 flex items-center gap-1 mb-1">
-            &larr; Back to invitations list
-          </Link>
-          <h1 className="text-2xl font-bold text-ink">Create Doctor Invitation</h1>
-          <p className="text-xs text-muted">Generate secure access token for doctors and clinic staff.</p>
-        </div>
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 text-right">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">Issued By</span>
-          <span className="text-xs font-semibold text-amber-950">👑 Super Admin</span>
-        </div>
-      </div>
-
-      {error && (
-        <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800 flex items-start gap-2">
-          <svg className="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-          <div>
-            <span className="font-semibold block">Invitation Generation Error</span>
-            <span>{error}</span>
-          </div>
-        </div>
-      )}
-
-      {/* SUCCESS MODAL CARD (Matching Panel 5 in Master Architecture) */}
-      {successLink && (
-        <div className="rounded-2xl bg-white border border-emerald-200 p-6 shadow-xl text-center space-y-5 animate-in fade-in zoom-in duration-200">
-          <div className="mx-auto w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold text-xl">
-            ✓
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-ink">Invitation Generated</h2>
-            <p className="text-xs text-muted">Share this secure single-use link with the doctor to activate their account.</p>
-          </div>
-
-          <div className="bg-surface-raised border border-line rounded-xl p-4 text-left space-y-3 font-sans">
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-muted block mb-1">
-                Invitation Link
-              </label>
-              <input
-                type="text"
-                readOnly
-                value={successLink}
-                className="block w-full rounded-lg border border-line bg-white px-3 py-2 text-xs font-mono text-ink shadow-inner focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-line">
-              <div>
-                <span className="text-[10px] text-muted block">Expires In</span>
-                <span className="font-semibold text-amber-700">7 days (10 Oct 2026)</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-muted block">Intended Email</span>
-                <span className="font-semibold text-ink truncate block">{targetEmail}</span>
-              </div>
-            </div>
-
-            <div className="text-[11px] text-muted border-t border-line pt-2 flex justify-between">
-              <span>Issuer: <strong className="text-amber-800">Super Admin</strong></span>
-              <span>Recipient: <strong className="text-ink">{doctorName || 'Doctor'}</strong></span>
-            </div>
-          </div>
-
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="btn-primary flex-1 py-2.5 text-sm flex items-center justify-center gap-2"
-            >
-              {copied ? '✓ Link Copied to Clipboard!' : 'Copy Invitation Details'}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setSuccessLink(null); setError(null); }}
-              className="btn-secondary text-sm py-2.5 px-4"
-            >
-              Create Another
-            </button>
-          </div>
-        </div>
-      )}
-
-      {!successLink && (
-        <form onSubmit={handleSubmit} className="bg-white p-6 rounded-2xl shadow-sm border border-line space-y-5">
-          <div>
-            <label htmlFor="doctorName" className="label">
-              Doctor Full Name
-            </label>
-            <input
-              type="text"
-              name="doctorName"
-              id="doctorName"
-              required
-              placeholder="e.g. Dr. Priya Sharma"
-              className="input"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="email" className="label">
-              Doctor Email Address
-            </label>
-            <input
-              type="email"
-              name="email"
-              id="email"
-              required
-              placeholder="priya.sharma@clinic.com"
-              className="input"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="clinicId" className="label">
-              Assigned Clinic
-            </label>
-            <select
-              name="clinicId"
-              id="clinicId"
-              required
-              className="input bg-white"
-            >
-              <option value="">Select a clinic</option>
-              {clinics.map(clinic => (
-                <option key={clinic.id} value={clinic.id}>{clinic.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="role" className="label">
-              Account Role
-            </label>
-            <select
-              name="role"
-              id="role"
-              required
-              defaultValue="doctor"
-              className="input bg-white"
-            >
-              <option value="doctor">Doctor (Clinical Practitioner)</option>
-              <option value="staff">Clinical Staff</option>
-              <option value="admin">Clinic Administrator</option>
-            </select>
-          </div>
-
-          <div className="space-y-2 pt-2 border-t border-line">
-            <p className="text-xs text-muted">
-              Invitations are <strong>link-based</strong>. MediKiosk does not send email. Copy the generated URL and share it securely. Links expire in 7 days and can be used once.
+  if (created) {
+    return (
+      <div className="card animate-fade-in-up overflow-hidden">
+        <div className="h-1.5 bg-brand-gradient" aria-hidden />
+        <div className="card-body space-y-6">
+          <div className="text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/60">
+              <CheckCircle2 className="h-6 w-6" aria-hidden />
+            </span>
+            <h2 className="mt-4 font-display text-lg font-semibold text-ink">Invitation link ready</h2>
+            <p className="mt-1 text-sm text-muted">
+              Share it securely with <span className="font-medium text-ink-soft">{created.email}</span>. It works once.
             </p>
           </div>
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-line">
-            <Link
-              href="/admin/invitations"
-              className="btn-secondary text-sm"
-            >
-              Cancel
+          <div className="rounded-xl border border-line bg-surface-raised p-4">
+            <label htmlFor="invite-link" className="label">
+              Invitation link
+            </label>
+            <div className="flex gap-2">
+              <input id="invite-link" type="text" readOnly value={created.link} className="input font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
+              <button type="button" onClick={handleCopy} className="btn-primary shrink-0">
+                {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4 text-sm">
+              <div>
+                <dt className="text-xs text-muted">Clinic</dt>
+                <dd className="font-medium text-ink">{created.clinicName}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Expires</dt>
+                <dd className="font-medium text-ink">
+                  {created.expiresAt ? new Date(created.expiresAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : 'In 7 days'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-3">
+            <Link href="/admin/invitations" className="btn-secondary">
+              View all invitations
             </Link>
             <button
-              type="submit"
-              disabled={loading}
-              className="btn-primary text-sm shadow-sm"
+              type="button"
+              onClick={() => {
+                setCreated(null)
+                setError(null)
+              }}
+              className="btn-primary"
             >
-              {loading ? 'Generating Invitation...' : 'Generate Invitation Link'}
+              <Plus className="h-4 w-4" aria-hidden />
+              Create another
             </button>
           </div>
-        </form>
-      )}
-    </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="card overflow-hidden">
+      <div className="card-body space-y-5">
+        {error && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="email" className="label">
+            Clinician email *
+          </label>
+          <input type="email" name="email" id="email" required placeholder="priya.sharma@clinic.com" className="input" />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="clinicId" className="label">
+              Clinic *
+            </label>
+            <select name="clinicId" id="clinicId" required className="input" defaultValue={defaultClinicId ?? ''}>
+              <option value="">Select a clinic</option>
+              {clinics.map((clinic) => (
+                <option key={clinic.id} value={clinic.id}>
+                  {clinic.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="role" className="label">
+              Role *
+            </label>
+            <select name="role" id="role" required defaultValue="doctor" className="input">
+              <option value="doctor">Doctor</option>
+              <option value="staff">Clinical staff</option>
+              <option value="admin">Clinic administrator</option>
+            </select>
+          </div>
+        </div>
+
+        <p className="flex items-start gap-2.5 rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-xs leading-relaxed text-brand-900">
+          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
+          MediKiosk doesn’t send email. You’ll get a single-use link to share securely; it expires in 7 days.
+        </p>
+      </div>
+
+      <div className="flex items-center justify-end gap-3 border-t border-line bg-surface-raised px-5 py-4 sm:px-6">
+        <Link href="/admin/invitations" className="btn-secondary">
+          Cancel
+        </Link>
+        <button type="submit" disabled={loading} className="btn-primary">
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Link2 className="h-4 w-4" aria-hidden />}
+          {loading ? 'Generating…' : 'Generate invitation link'}
+        </button>
+      </div>
+    </form>
   )
 }

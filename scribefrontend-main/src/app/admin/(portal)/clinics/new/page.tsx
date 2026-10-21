@@ -3,11 +3,16 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { AlertCircle, Building2, Check, Loader2 } from 'lucide-react'
+import { PageHeader } from '@/components/ui/PageHeader'
+import { PLAN_LIMITS, type PlanTier } from '@/lib/plans/limits'
+import { cn } from '@/lib/utils'
 
 export default function NewClinicPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [planTier, setPlanTier] = useState<PlanTier>('professional')
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -20,10 +25,7 @@ export default function NewClinicPage() {
       code: formData.get('code') as string,
       address: formData.get('address') as string,
       phone: formData.get('phone') as string,
-      contactEmail: formData.get('contactEmail') as string,
-      plan: formData.get('plan') as string,
-      maxDoctors: Number(formData.get('maxDoctors') || 10),
-      createdBy: 'Super Admin',
+      planTier: planTier,
     }
 
     try {
@@ -48,147 +50,98 @@ export default function NewClinicPage() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <div className="flex items-center justify-between border-b border-line pb-4">
-        <div>
-          <Link href="/admin/clinics" className="text-xs font-semibold text-brand-600 hover:text-brand-800 flex items-center gap-1 mb-1">
-            &larr; Back to clinics list
-          </Link>
-          <h1 className="text-2xl font-bold text-ink">Onboard New Clinic</h1>
-          <p className="text-xs text-muted">Register a new healthcare tenant on the MediKiosk platform.</p>
-        </div>
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 text-right">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">Created By</span>
-          <span className="text-xs font-semibold text-amber-950">👑 Super Admin</span>
-        </div>
-      </div>
+    <div className="page-narrow">
+      <PageHeader
+        breadcrumbs={[{ label: 'Clinics', href: '/admin/clinics' }, { label: 'New clinic' }]}
+        title="Onboard a clinic"
+        description="Create a tenant. You can invite its clinicians right after."
+      />
 
       {error && (
-        <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800 flex items-start gap-2">
-          <svg className="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-          <div>
-            <span className="font-semibold block">Clinic Onboarding Error</span>
-            <span>{error}</span>
-          </div>
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden />
+          <span>
+            <span className="block font-semibold">Couldn’t create the clinic</span>
+            {error}
+          </span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6 bg-white p-6 rounded-2xl border border-line shadow-sm">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="name" className="label">
-              Clinic Full Name
-            </label>
-            <input
-              type="text"
-              name="name"
-              id="name"
-              required
-              className="input"
-              placeholder="e.g. Sunrise ENT Clinic"
-            />
-          </div>
+      <form onSubmit={handleSubmit} className="card overflow-hidden">
+        <div className="card-body space-y-8">
+          <section>
+            <h2 className="card-title">Clinic details</h2>
+            <p className="card-subtitle">Shown to clinicians and on patient check-in pages.</p>
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="name" className="label">
+                  Clinic name *
+                </label>
+                <input type="text" name="name" id="name" required className="input" placeholder="e.g. Sunrise ENT Clinic" />
+              </div>
+              <div>
+                <label htmlFor="code" className="label">
+                  Clinic code *
+                </label>
+                <input type="text" name="code" id="code" required className="input font-mono uppercase" placeholder="SUNRISE-01" />
+                <p className="hint">Unique, permanent identifier.</p>
+              </div>
+              <div>
+                <label htmlFor="phone" className="label">
+                  Phone
+                </label>
+                <input type="tel" name="phone" id="phone" placeholder="+91 98765 43210" className="input" />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="address" className="label">
+                  Address
+                </label>
+                <textarea name="address" id="address" rows={2} placeholder="Building, street, city, state, PIN" className="input" />
+              </div>
+            </div>
+          </section>
 
-          <div>
-            <label htmlFor="code" className="label">
-              Clinic Code (Unique Identifier)
-            </label>
-            <input
-              type="text"
-              name="code"
-              id="code"
-              required
-              className="input uppercase"
-              placeholder="e.g. SUNRISE-01"
-            />
-          </div>
+          <section className="border-t border-line pt-6">
+            <h2 className="card-title">Plan</h2>
+            <p className="card-subtitle">Sets the clinic’s monthly consultation and storage quotas.</p>
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plan">
+              {(Object.keys(PLAN_LIMITS) as PlanTier[]).map((tier) => {
+                const active = planTier === tier
+                const limits = PLAN_LIMITS[tier]
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setPlanTier(tier)}
+                    className={cn(
+                      'relative rounded-xl border p-4 text-left transition',
+                      active ? 'border-brand-400 bg-brand-50 ring-4 ring-brand-500/10' : 'border-line-strong bg-white hover:border-brand-200',
+                    )}
+                  >
+                    <span className={cn('block text-sm font-semibold capitalize', active ? 'text-brand-700' : 'text-ink')}>{tier}</span>
+                    <span className="mt-1 block text-xs text-muted">{limits.monthlyConsultations.toLocaleString('en-IN')} consultations / month</span>
+                    <span className="block text-xs text-muted">{Math.round(limits.storageMb / 1024)} GB storage</span>
+                    {active && (
+                      <span className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-white">
+                        <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </section>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="contactEmail" className="label">
-              Clinic Contact Email
-            </label>
-            <input
-              type="email"
-              name="contactEmail"
-              id="contactEmail"
-              placeholder="admin@sunriseent.com"
-              className="input"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="phone" className="label">
-              Clinic Contact Phone
-            </label>
-            <input
-              type="text"
-              name="phone"
-              id="phone"
-              placeholder="+91 98765 43210"
-              className="input"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="plan" className="label">
-              Subscription Plan
-            </label>
-            <select name="plan" id="plan" defaultValue="Professional" className="input bg-white">
-              <option value="Free">Free (Community / 1 Doctor)</option>
-              <option value="Starter">Starter (Up to 5 Doctors)</option>
-              <option value="Professional">Professional (Up to 15 Doctors)</option>
-              <option value="Enterprise">Enterprise (Unlimited Capacity)</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="maxDoctors" className="label">
-              Maximum Doctor Seats
-            </label>
-            <input
-              type="number"
-              name="maxDoctors"
-              id="maxDoctors"
-              defaultValue={10}
-              min={1}
-              max={100}
-              className="input"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="address" className="label">
-            Facility Address & Location
-          </label>
-          <textarea
-            name="address"
-            id="address"
-            rows={2}
-            placeholder="Building name, street, city, state, postal code"
-            className="input"
-          />
-        </div>
-
-        <div className="flex justify-end gap-3 pt-4 border-t border-line">
-          <Link
-            href="/admin/clinics"
-            className="btn-secondary text-sm"
-          >
+        <div className="flex items-center justify-end gap-3 border-t border-line bg-surface-raised px-5 py-4 sm:px-6">
+          <Link href="/admin/clinics" className="btn-secondary">
             Cancel
           </Link>
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn-primary text-sm shadow-sm"
-          >
-            {loading ? 'Creating Clinic...' : 'Create Clinic as Super Admin'}
+          <button type="submit" disabled={loading} className="btn-primary">
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Building2 className="h-4 w-4" aria-hidden />}
+            {loading ? 'Creating…' : 'Create clinic'}
           </button>
         </div>
       </form>

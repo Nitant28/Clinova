@@ -1,3 +1,17 @@
 {
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/voice/transcribe/route.ts": {
+      "maxDuration": 120
+    },
+    "src/app/api/patients/[id]/media/complete/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/patient/media/complete/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/voice/transcribe/jobs/route.ts": {
+      "maxDuration": 300
+    }
+  }
 }

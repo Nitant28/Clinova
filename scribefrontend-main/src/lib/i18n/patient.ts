@@ -16,6 +16,8 @@ type Copy = {
   region: string
   ear: string
   nose: string
+  throat: string
+  dob: string
   complaints: string
   complaintsHint: string
   duration: string
@@ -54,6 +56,13 @@ const COMPLAINTS: Record<string, Record<Locale, string>> = {
   headache: { en: 'Headache with nose problem', hi: 'नाक के साथ सिर दर्द', mr: 'नाकासोबत डोकेदुखी', gu: 'નાક સાથે માથાનો દુખાવો', te: 'ముక్కు సమస్యతో తలనొప్పి' },
   smell_disturbance: { en: 'Smell is reduced or changed', hi: 'सूंघने में कमी', mr: 'वास कमी जाणवणे', gu: 'સૂંઘવામાં ફેરફાર', te: 'వాసన తగ్గడం లేదా మారడం' },
   snoring: { en: 'Snoring at night', hi: 'रात में खर्राटे', mr: 'रात्री घोरणे', gu: 'રાત્રે નાકમાંથી અવાજ', te: 'రాత్రి గురక' },
+  sore_throat: { en: 'Sore throat or throat pain', hi: 'गले में दर्द', mr: 'घसा दुखणे', gu: 'ગળામાં દુખાવો', te: 'గొంతు నొప్పి' },
+  difficulty_swallowing: { en: 'Difficulty swallowing', hi: 'निगलने में कठिनाई', mr: 'गिळताना त्रास', gu: 'ગળવામાં તકલીફ', te: 'మింగడంలో ఇబ్బంది' },
+  painful_swallowing: { en: 'Pain while swallowing', hi: 'निगलते समय दर्द', mr: 'गिळताना दुखणे', gu: 'ગળતી વખતે દુખાવો', te: 'మింగేటప్పుడు నొప్పి' },
+  voice_change: { en: 'Hoarse or changed voice', hi: 'आवाज़ बैठना या बदलना', mr: 'आवाज बसणे किंवा बदलणे', gu: 'અવાજ બેસી જવો કે બદલાવો', te: 'గొంతు బొంగురుపోవడం లేదా మారడం' },
+  foreign_body_sensation: { en: 'Feeling of something stuck in the throat', hi: 'गले में कुछ अटका हुआ लगना', mr: 'घशात काहीतरी अडकल्यासारखे वाटणे', gu: 'ગળામાં કંઈક ફસાયેલું લાગવું', te: 'గొంతులో ఏదో ఇరుక్కున్నట్లు అనిపించడం' },
+  neck_swelling: { en: 'Swelling or lump in the neck', hi: 'गर्दन में सूजन या गांठ', mr: 'मानेला सूज किंवा गाठ', gu: 'ગરદનમાં સોજો કે ગાંઠ', te: 'మెడలో వాపు లేదా గడ్డ' },
+  recurrent_throat_infections: { en: 'Repeated throat infections', hi: 'बार-बार गले में संक्रमण', mr: 'वारंवार घशाचा संसर्ग', gu: 'વારંવાર ગળાનો ચેપ', te: 'తరచూ గొంతు ఇన్ఫెక్షన్' },
 }
 
 export const PATIENT_COPY: Record<Locale, Copy> = {
@@ -73,6 +82,8 @@ export const PATIENT_COPY: Record<Locale, Copy> = {
     region: 'Where is the problem?',
     ear: 'Ear',
     nose: 'Nose',
+    throat: 'Throat',
+    dob: 'Date of birth',
     complaints: 'What is bothering you?',
     complaintsHint: 'Tap all that apply. Only these questions — your doctor will ask the rest.',
     duration: 'For how long?',
@@ -111,6 +122,8 @@ export const PATIENT_COPY: Record<Locale, Copy> = {
     region: 'समस्या कहाँ है?',
     ear: 'कान',
     nose: 'नाक',
+    throat: 'गला',
+    dob: 'जन्म तिथि',
     complaints: 'क्या तकलीफ है?',
     complaintsHint: 'जो लागू हो वह चुनें। बस ये ज़रूरी सवाल — बाकी डॉक्टर पूछेंगे।',
     duration: 'कब से है?',
@@ -149,6 +162,8 @@ export const PATIENT_COPY: Record<Locale, Copy> = {
     region: 'त्रास कुठे आहे?',
     ear: 'कान',
     nose: 'नाक',
+    throat: 'घसा',
+    dob: 'जन्मतारीख',
     complaints: 'काय त्रास आहे?',
     complaintsHint: 'लागू असलेले निवडा. फक्त गरजेचे प्रश्न — बाकी डॉक्टर विचारतील.',
     duration: 'कधीपासून?',
@@ -187,6 +202,8 @@ export const PATIENT_COPY: Record<Locale, Copy> = {
     region: 'તકલીફ ક્યાં છે?',
     ear: 'કાન',
     nose: 'નાક',
+    throat: 'ગળું',
+    dob: 'જન્મ તારીખ',
     complaints: 'શું તકલીફ છે?',
     complaintsHint: 'લાગુ પડે તે પસંદ કરો. ફક્ત જરૂરી પ્રશ્નો — બાકી ડૉક્ટર પૂછશે.',
     duration: 'ક્યારથી છે?',
@@ -225,6 +242,8 @@ export const PATIENT_COPY: Record<Locale, Copy> = {
     region: 'సమస్య ఎక్కడ ఉంది?',
     ear: 'చెవి',
     nose: 'ముక్కు',
+    throat: 'గొంతు',
+    dob: 'పుట్టిన తేదీ',
     complaints: 'ఏమి ఇబ్బంది?',
     complaintsHint: 'వర్తించేవి ఎంచుకోండి. అవసరమైన ప్రశ్నలు మాత్రమే — మిగిలినవి డాక్టర్ అడుగుతారు.',
     duration: 'ఎంత కాలంగా?',

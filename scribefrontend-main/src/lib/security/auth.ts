@@ -44,6 +44,10 @@ export type ClinicContext = {
   clinicId: string
   role: string
   platformRole?: string
+  /** Display fields loaded with the authorization queries, so layouts and pages need no extra round-trips. */
+  userName?: string | null
+  userEmail?: string | null
+  clinicName?: string | null
 }
 
 /**
@@ -70,12 +74,12 @@ async function loadAuthorizedClinicContext(): Promise<ClinicContext> {
     throw new Error('Unauthorized: Authentication required')
   }
 
-  // Verify account status & role in profiles
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, account_status, platform_role')
-    .eq('id', user.id)
-    .maybeSingle()
+  // Profile, memberships and the clinic-selection cookie are independent: fetch them in one round-trip.
+  const [{ data: profile, error: profileError }, { data: memberships, error: memberError }, requestedClinicId] = await Promise.all([
+    supabase.from('profiles').select('id, account_status, platform_role, full_name, email').eq('id', user.id).maybeSingle(),
+    supabase.from('clinic_members').select('clinic_id, role, clinics(id, status, name)').eq('user_id', user.id),
+    readRequestedClinicId(),
+  ])
 
   if (profileError || !profile) {
     throw new Error('Unauthorized: User profile not found')
@@ -90,23 +94,22 @@ async function loadAuthorizedClinicContext(): Promise<ClinicContext> {
     throw new Error('Forbidden: Platform administrators are not permitted to access patient clinical data')
   }
 
-  const { data: memberships, error: memberError } = await supabase
-    .from('clinic_members')
-    .select('clinic_id, role, clinics(id, status)')
-    .eq('user_id', user.id)
-
   if (memberError) {
     throw new Error('Unauthorized: No clinic membership found for user')
   }
 
-  const requestedClinicId = await readRequestedClinicId()
   const membership = resolveClinicMembership(memberships, requestedClinicId)
+  const row = (memberships ?? []).find((m) => m.clinic_id === membership.clinicId)
+  const clinic = (Array.isArray(row?.clinics) ? row?.clinics[0] : row?.clinics) as { name?: string | null } | null | undefined
 
   return {
     userId: user.id,
     clinicId: membership.clinicId,
     role: membership.role,
     platformRole: profile?.platform_role || undefined,
+    userName: profile.full_name ?? null,
+    userEmail: profile.email ?? user.email ?? null,
+    clinicName: clinic?.name ?? null,
   }
 }
 
@@ -177,7 +180,7 @@ export type SuperAdminContext = {
  * and profiles.account_status === 'active'.
  * Does NOT grant or return clinical patient access.
  */
-export async function requireSuperAdmin(): Promise<SuperAdminContext> {
+async function loadSuperAdmin(): Promise<SuperAdminContext> {
   const supabase = await createClient()
 
   const {
@@ -209,3 +212,6 @@ export async function requireSuperAdmin(): Promise<SuperAdminContext> {
     platformRole: 'super_admin',
   }
 }
+
+/** Layout and page both require the admin; deduplicate within one RSC request (not in Jest). */
+export const requireSuperAdmin = process.env.NODE_ENV === 'test' ? loadSuperAdmin : cache(loadSuperAdmin)

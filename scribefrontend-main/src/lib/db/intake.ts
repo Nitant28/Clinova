@@ -1,5 +1,8 @@
 import { createServiceClient } from '@/lib/db/supabase/service'
 import { PatientIntakeLink, Clinic, Patient, Consent } from '@/types/database'
+import { validateDateOfBirth } from '@/lib/clinical/age'
+import { isLocale } from '@/lib/i18n/locales'
+import { insertPatientWithNumber } from '@/lib/db/patient-number'
 import crypto from 'crypto'
 
 export function generateIntakeToken(): string {
@@ -53,11 +56,16 @@ export function formatQueueToken(patientNumber: number): string {
   return `A-${String(num || 1).padStart(3, '0')}`
 }
 
+export class IntakeError extends Error {
+  constructor(message: string, readonly statusCode: number) {
+    super(message)
+  }
+}
+
 export type PatientIntakePayload = {
   token: string
   fullName: string
-  age?: number
-  dateOfBirth?: string
+  dateOfBirth: string
   gender?: 'male' | 'female' | 'other'
   phone?: string
   email?: string
@@ -66,7 +74,7 @@ export type PatientIntakePayload = {
   chiefComplaint: string
   symptomsDescription?: string
   symptomDuration?: string
-  symptomSeverity?: string
+  symptomSeverity?: 'Mild' | 'Moderate' | 'Severe'
   priorTreatment?: string
   currentMedications?: string
   knownAllergies?: string
@@ -75,95 +83,169 @@ export type PatientIntakePayload = {
   stagingIds?: string[]
 }
 
+const TEXT_LIMIT = 2000
+const PHONE = /^\+?[0-9][0-9\s-]{6,18}[0-9]$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const GENDERS = ['male', 'female', 'other'] as const
+const SEVERITIES = ['Mild', 'Moderate', 'Severe'] as const
+
+function optionalText(value: unknown, field: string, max = TEXT_LIMIT): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new IntakeError(`${field} must be text`, 400)
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  if (trimmed.length > max) throw new IntakeError(`${field} is too long (max ${max} characters)`, 400)
+  return trimmed
+}
+
+/** Runtime validation of the public intake body. Never trust the browser form. */
+export function parseIntakePayload(body: unknown, now = new Date()): PatientIntakePayload {
+  if (!body || typeof body !== 'object') throw new IntakeError('Invalid request body', 400)
+  const b = body as Record<string, unknown>
+
+  const token = typeof b.token === 'string' ? b.token.trim() : ''
+  if (!token) throw new IntakeError('Intake link token is required', 400)
+
+  const fullName = optionalText(b.fullName, 'Full name', 120)
+  if (!fullName) throw new IntakeError('Full name is required', 400)
+
+  const dob = validateDateOfBirth(b.dateOfBirth, now)
+  if (dob.ok === false) throw new IntakeError(dob.error, 400)
+
+  const chiefComplaint = optionalText(b.chiefComplaint, 'Reason for visit')
+  if (!chiefComplaint) throw new IntakeError('Please describe what brings you to the clinic', 400)
+
+  if (b.dataCollectionConsentGranted !== true) {
+    throw new IntakeError('Patient data collection consent is required to complete registration', 400)
+  }
+
+  const gender = b.gender === undefined || b.gender === '' ? undefined : b.gender
+  if (gender !== undefined && !GENDERS.includes(gender as (typeof GENDERS)[number])) {
+    throw new IntakeError('Gender must be male, female, or other', 400)
+  }
+
+  const phone = optionalText(b.phone, 'Phone', 24)
+  if (phone && !PHONE.test(phone)) throw new IntakeError('Phone number is not valid', 400)
+  const email = optionalText(b.email, 'Email', 254)
+  if (email && !EMAIL.test(email)) throw new IntakeError('Email address is not valid', 400)
+
+  const severity = b.symptomSeverity === undefined || b.symptomSeverity === '' ? undefined : b.symptomSeverity
+  if (severity !== undefined && !SEVERITIES.includes(severity as (typeof SEVERITIES)[number])) {
+    throw new IntakeError('Severity must be Mild, Moderate, or Severe', 400)
+  }
+
+  const stagingIds = Array.isArray(b.stagingIds)
+    ? b.stagingIds.filter((id): id is string => typeof id === 'string').slice(0, 12)
+    : []
+
+  return {
+    token,
+    fullName,
+    dateOfBirth: dob.value,
+    gender: gender as PatientIntakePayload['gender'],
+    phone,
+    email: email?.toLowerCase(),
+    address: optionalText(b.address, 'Address', 500),
+    emergencyContact: optionalText(b.emergencyContact, 'Emergency contact', 200),
+    chiefComplaint,
+    symptomsDescription: optionalText(b.symptomsDescription, 'Symptoms'),
+    symptomDuration: optionalText(b.symptomDuration, 'When the problem started', 200),
+    symptomSeverity: severity as PatientIntakePayload['symptomSeverity'],
+    priorTreatment: optionalText(b.priorTreatment, 'Prior treatment'),
+    currentMedications: optionalText(b.currentMedications, 'Current medications'),
+    knownAllergies: optionalText(b.knownAllergies, 'Known allergies'),
+    preferredLanguage: typeof b.preferredLanguage === 'string' && isLocale(b.preferredLanguage) ? b.preferredLanguage : 'en',
+    dataCollectionConsentGranted: true,
+    stagingIds,
+  }
+}
+
+/** Same person re-submitting (double tap, refresh after a slow network) within this window gets the same token. */
+const REPLAY_WINDOW_MS = 15 * 60 * 1000
+
 export async function submitPatientIntake(payload: PatientIntakePayload): Promise<{
   patient: Patient
   patientNumber: number
   queueToken: string
-  consent: Consent
+  consent: Consent | null
+  replayed: boolean
 }> {
   const resolved = await resolveIntakeToken(payload.token)
   if (!resolved) {
-    throw new Error('Invalid, inactive, or expired intake link token')
-  }
-
-  if (!payload.dataCollectionConsentGranted) {
-    throw new Error('Patient data collection consent is required to complete registration')
+    throw new IntakeError('Invalid, inactive, or expired intake link token', 404)
   }
 
   const clinicId = resolved.clinic.id
   const doctorId = resolved.intakeLink.doctor_id || null
-
   const supabase = createServiceClient()
 
-  // 1. Duplicate check by phone number within the same clinic
-  if (payload.phone && payload.phone.trim()) {
-    const cleanPhone = payload.phone.trim()
-    const { data: existingPatient } = await supabase
-      .from('patients')
-      .select('id, full_name, phone')
-      .eq('clinic_id', clinicId)
-      .eq('phone', cleanPhone)
-      .is('erased_at', null)
-      .maybeSingle()
-
-    if (existingPatient) {
-      const err = new Error(`A patient with phone ${cleanPhone} is already registered (${existingPatient.full_name}). Please confirm with reception.`)
-      ;(err as any).statusCode = 409
-      throw err
-    }
-  }
-
-  // 2. Sequential daily queue token generation
-  const { data: highestPatient } = await supabase
+  // 1. Idempotent replay: identical name + DOB in this clinic within the last few minutes.
+  const since = new Date(Date.now() - REPLAY_WINDOW_MS).toISOString()
+  const { data: recent } = await supabase
     .from('patients')
-    .select('patient_number')
+    .select('*')
     .eq('clinic_id', clinicId)
-    .order('patient_number', { ascending: false })
+    .eq('date_of_birth', payload.dateOfBirth)
+    .ilike('full_name', payload.fullName)
+    .is('erased_at', null)
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
 
-  const nextPatientNumber = ((highestPatient?.patient_number ?? 100) as number) + 1
-  const queueToken = formatQueueToken(nextPatientNumber)
-
-  // Append extra details into symptoms_description
-  const extraDetails: string[] = []
-  if (payload.symptomsDescription) extraDetails.push(`Description: ${payload.symptomsDescription}`)
-  if (payload.priorTreatment) extraDetails.push(`Prior Treatment: ${payload.priorTreatment}`)
-  if (payload.currentMedications) extraDetails.push(`Current Medications: ${payload.currentMedications}`)
-  if (payload.knownAllergies) extraDetails.push(`Known Allergies: ${payload.knownAllergies}`)
-  if (payload.address) extraDetails.push(`Address: ${payload.address}`)
-  if (payload.emergencyContact) extraDetails.push(`Emergency Contact: ${payload.emergencyContact}`)
-  const fullSymptomsDesc = extraDetails.join('\n') || payload.symptomsDescription || null
-
-  // 3. Insert real patient into PostgreSQL patients table
-  const { data: newPatient, error: patientError } = await supabase
-    .from('patients')
-    .insert({
-      clinic_id: clinicId,
-      doctor_id: doctorId,
-      patient_number: nextPatientNumber,
-      full_name: payload.fullName.trim(),
-      age: payload.age || null,
-      date_of_birth: payload.dateOfBirth || null,
-      gender: payload.gender || null,
-      phone: payload.phone?.trim() || null,
-      email: payload.email?.trim() || null,
-      chief_complaint: payload.chiefComplaint.trim(),
-      symptoms_description: fullSymptomsDesc,
-      symptom_duration: payload.symptomDuration || null,
-      symptom_severity: payload.symptomSeverity || null,
-      preferred_language: payload.preferredLanguage || 'en',
-    })
-    .select()
-    .single()
-
-  if (patientError || !newPatient) {
-    throw new Error(`Failed to create patient record: ${patientError?.message || 'Database error'}`)
+  if (recent?.patient_number) {
+    return {
+      patient: recent as Patient,
+      patientNumber: recent.patient_number as number,
+      queueToken: formatQueueToken(recent.patient_number as number),
+      consent: null,
+      replayed: true,
+    }
   }
 
-  // 4. Record consent in consents table
-  const consentRows = [
-    {
+  // 2. Duplicate phone within the clinic. Do not reveal who owns the number on a public form.
+  if (payload.phone) {
+    const { data: existingPatient } = await supabase
+      .from('patients')
+      .select('id')
+      .eq('clinic_id', clinicId)
+      .eq('phone', payload.phone)
+      .is('erased_at', null)
+      .limit(1)
+      .maybeSingle()
+
+    if (existingPatient) {
+      throw new IntakeError('This phone number is already registered at this clinic. Please check in with reception.', 409)
+    }
+  }
+
+  // 3. Insert the patient with a clinic-unique number (retries on concurrent allocation).
+  const { patient: newPatient, patientNumber } = await insertPatientWithNumber(supabase, clinicId, {
+    clinic_id: clinicId,
+    doctor_id: doctorId,
+    full_name: payload.fullName,
+    age: null,
+    date_of_birth: payload.dateOfBirth,
+    gender: payload.gender || null,
+    phone: payload.phone || null,
+    email: payload.email || null,
+    address: payload.address || null,
+    emergency_contact: payload.emergencyContact || null,
+    chief_complaint: payload.chiefComplaint,
+    symptoms_description: payload.symptomsDescription || null,
+    symptom_duration: payload.symptomDuration || null,
+    symptom_severity: payload.symptomSeverity || null,
+    prior_treatment: payload.priorTreatment || null,
+    reported_medications: payload.currentMedications || null,
+    known_allergies: payload.knownAllergies || null,
+    preferred_language: payload.preferredLanguage || 'en',
+  })
+
+  // 4. Record only the consent the patient actually gave on this form.
+  // Recording and AI-processing consent are obtained separately in the consultation.
+  const { data: consent, error: consentError } = await supabase
+    .from('consents')
+    .insert({
       patient_id: newPatient.id,
       doctor_id: doctorId,
       clinic_id: clinicId,
@@ -172,50 +254,16 @@ export async function submitPatientIntake(payload: PatientIntakePayload): Promis
       notice_version: 'v1.0-intake',
       status: 'active',
       method: 'patient_portal_link',
-      scope: {
-        intake_token: payload.token,
-        granted_at: new Date().toISOString(),
-      },
-    },
-    {
-      patient_id: newPatient.id,
-      doctor_id: doctorId,
-      clinic_id: clinicId,
-      consent_type: 'AI_PROCESSING',
-      purpose: 'ai_processing',
-      notice_version: 'v1.0-intake',
-      status: 'active',
-      method: 'patient_portal_link',
-      scope: {
-        intake_token: payload.token,
-        granted_at: new Date().toISOString(),
-      },
-    },
-    {
-      patient_id: newPatient.id,
-      doctor_id: doctorId,
-      clinic_id: clinicId,
-      consent_type: 'CROSS_BORDER_AI',
-      purpose: 'cross_border_ai',
-      notice_version: 'v1.0-intake',
-      status: 'active',
-      method: 'patient_portal_link',
-      scope: {
-        intake_token: payload.token,
-        granted_at: new Date().toISOString(),
-      },
-    },
-  ]
-  const { data: newConsents, error: consentError } = await supabase
-    .from('consents')
-    .insert(consentRows)
+      scope: { source: 'patient_intake_form', intake_link_id: resolved.intakeLink.id },
+    })
     .select()
+    .single()
 
-  if (consentError || !newConsents) {
-    console.error('Consent recording error:', consentError)
+  if (consentError || !consent) {
+    // Without a consent record the registration is not lawful; undo it rather than report success.
+    await supabase.from('patients').delete().eq('id', newPatient.id).eq('clinic_id', clinicId)
+    throw new IntakeError('Registration could not be completed. Please try again or ask reception for help.', 500)
   }
-
-  const primaryConsent = newConsents?.[0] as Consent | undefined
 
   if (payload.stagingIds?.length) {
     const { claimStagedMedia } = await import('@/lib/media/pipeline')
@@ -228,9 +276,10 @@ export async function submitPatientIntake(payload: PatientIntakePayload): Promis
   }
 
   return {
-    patient: newPatient as Patient,
-    patientNumber: nextPatientNumber,
-    queueToken,
-    consent: primaryConsent || ({ id: 'consent-' + newPatient.id } as Consent),
+    patient: newPatient,
+    patientNumber,
+    queueToken: formatQueueToken(patientNumber),
+    consent: consent as Consent,
+    replayed: false,
   }
 }

@@ -21,6 +21,14 @@ test('doctor login portal renders', async ({ page }) => {
   console.log(`PERF login_domcontentloaded_ms=${ms}`)
 })
 
+test('health endpoint does not expose secrets', async ({ request }) => {
+  const res = await request.get('/api/health')
+  expect(res.ok()).toBeTruthy()
+  const body = await res.json()
+  expect(body.service).toBe('medikiosk')
+  expect(JSON.stringify(body)).not.toMatch(/service_role|eyJ|sk-/)
+})
+
 test('admin login portal renders', async ({ page }) => {
   const started = Date.now()
   const res = await page.goto('/admin/login', { waitUntil: 'domcontentloaded' })

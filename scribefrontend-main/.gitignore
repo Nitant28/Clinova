@@ -8,6 +8,8 @@
 # Dependencies and builds
 node_modules
 .next
+.next-build
+.next-preview
 out
 dist
 coverage
@@ -50,3 +52,6 @@ playwright/.cache
 *.pfx
 credentials.json
 service-account*.json
+.next-e2e
+.next-turbo
+tests/e2e/full-flow/.generated

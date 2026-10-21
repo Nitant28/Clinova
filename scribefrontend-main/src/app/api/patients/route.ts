@@ -1,20 +1,44 @@
 import { NextResponse } from 'next/server'
 import { getAuthorizedClinicContext } from '@/lib/security/auth'
 import { createClient } from '@/lib/db/supabase/server'
+import { validateDateOfBirth } from '@/lib/clinical/age'
+import { insertPatientWithNumber } from '@/lib/db/patient-number'
+
+const GENDERS = ['male', 'female', 'other']
+
+function text(value: unknown, max = 2000): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, max) : null
+}
 
 export async function POST(req: Request) {
   try {
     const ctx = await getAuthorizedClinicContext()
-    const body = await req.json()
-    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : ''
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+    }
+    const fullName = text(body.fullName, 120)
     if (!fullName) {
       return NextResponse.json({ error: 'Patient name is required' }, { status: 400 })
     }
 
+    // DOB is the source of truth; age is derived when displayed and never stored for new patients.
+    const dob = validateDateOfBirth(body.dateOfBirth)
+    if (dob.ok === false) {
+      return NextResponse.json({ error: dob.error }, { status: 400 })
+    }
+
+    const gender = body.gender ? String(body.gender) : null
+    if (gender && !GENDERS.includes(gender)) {
+      return NextResponse.json({ error: 'Gender must be male, female, or other' }, { status: 400 })
+    }
+
     const supabase = await createClient()
 
-    // Duplicate patient protection (name or phone match within clinic)
-    const phone = typeof body.phone === 'string' ? body.phone.trim() || null : null
+    // Duplicate patient protection (phone, else name + DOB, within the clinic)
+    const phone = text(body.phone, 24)
     if (!body.force) {
       let dupQuery = supabase
         .from('patients')
@@ -25,7 +49,7 @@ export async function POST(req: Request) {
       if (phone) {
         dupQuery = dupQuery.eq('phone', phone)
       } else {
-        dupQuery = dupQuery.ilike('full_name', fullName)
+        dupQuery = dupQuery.ilike('full_name', fullName).eq('date_of_birth', dob.value)
       }
 
       const { data: existing } = await dupQuery.limit(1).maybeSingle()
@@ -47,48 +71,33 @@ export async function POST(req: Request) {
         )
       }
     }
-    const { data: highest, error: allocError } = await supabase
-      .from('patients')
-      .select('patient_number')
-      .eq('clinic_id', ctx.clinicId)
-      .order('patient_number', { ascending: false })
-      .limit(1)
-      .maybeSingle()
 
-    if (allocError) {
-      return NextResponse.json({ error: 'Could not allocate patient number' }, { status: 500 })
-    }
-    const patientNumber = ((highest?.patient_number ?? 0) as number) + 1
-
-    const { data: patient, error } = await supabase
-      .from('patients')
-      .insert({
+    const email = text(body.email, 254)
+    const { patient } = await insertPatientWithNumber(
+      supabase,
+      ctx.clinicId,
+      {
         doctor_id: ctx.userId,
         clinic_id: ctx.clinicId,
-        patient_number: patientNumber,
         full_name: fullName,
-        age: typeof body.age === 'number' ? body.age : body.age ? Number(body.age) : null,
-        gender: body.gender || null,
-        phone: typeof body.phone === 'string' ? body.phone.trim() || null : null,
-        email: typeof body.email === 'string' ? body.email.trim() || null : null,
-        date_of_birth: body.dateOfBirth || null,
-        chief_complaint: typeof body.chiefComplaint === 'string' ? body.chiefComplaint.trim() || null : null,
-        symptoms_description: typeof body.symptomsDescription === 'string' ? body.symptomsDescription.trim() || null : null,
-        symptom_duration: body.symptomDuration || null,
-        symptom_severity: body.symptomSeverity || null,
-        preferred_language: body.preferredLanguage || null,
-      })
-      .select('*')
-      .single()
-
-    if (error || !patient?.id) {
-      return NextResponse.json({ error: error?.message || 'Could not create patient' }, { status: 500 })
-    }
+        age: null,
+        gender,
+        phone,
+        email: email ? email.toLowerCase() : null,
+        date_of_birth: dob.value,
+        chief_complaint: text(body.chiefComplaint),
+        symptoms_description: text(body.symptomsDescription),
+        symptom_duration: text(body.symptomDuration, 200),
+        symptom_severity: text(body.symptomSeverity, 20),
+        preferred_language: text(body.preferredLanguage, 8),
+      },
+      { floor: 0 },
+    )
 
     return NextResponse.json({ patient })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not create patient'
-    const status = message.startsWith('Unauthorized') ? 401 : 500
-    return NextResponse.json({ error: message }, { status })
+    const status = message.startsWith('Unauthorized') ? 401 : message.startsWith('Forbidden') ? 403 : 500
+    return NextResponse.json({ error: status === 500 ? 'Could not create patient' : message }, { status })
   }
 }

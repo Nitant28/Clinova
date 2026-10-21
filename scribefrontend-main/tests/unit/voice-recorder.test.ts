@@ -1,4 +1,4 @@
-import {
+import { MAX_UPLOAD_RECORDING_BYTES,
   assembleRecordingBlob,
   baseMimeType,
   BrowserAudioRecorder,
@@ -128,6 +128,7 @@ describe('requestTranscription', () => {
       status: 'failed',
       errorCode: 'audio_too_short',
       errorMessage: 'Recording was too short to transcribe',
+      retryAllowed: false,
     })
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(new Blob(['x']).size).toBeLessThan(MIN_RECORDING_BYTES)
@@ -148,7 +149,47 @@ describe('requestTranscription', () => {
       status: 'failed',
       errorCode: 'empty_transcript',
       errorMessage: 'Transcript was empty',
+      retryAllowed: true,
     })
+  })
+
+  it('refuses recordings above the serverless upload limit before sending them', async () => {
+    const fetchImpl = jest.fn()
+    const result = await requestTranscription({
+      audio: new Blob([new Uint8Array(MAX_UPLOAD_RECORDING_BYTES + 1)]),
+      languageCode: 'hi-IN',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result.status).toBe('failed')
+    if (result.status === 'failed') expect(result.errorCode).toBe('audio_too_large')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('surfaces provider and fallback labelling from the server', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ transcript: 'mere kaan mein dard hai', provider: 'gemini', fallback_used: true, fallback_note: 'review' }),
+    })
+    const result = await requestTranscription({
+      audio: new Blob([new Uint8Array(600)]),
+      languageCode: 'hi-IN',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result).toMatchObject({ status: 'completed', provider: 'gemini', fallbackUsed: true, fallbackNote: 'review' })
+  })
+
+  it('passes the server retry flag through on failure', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      json: async () => ({ error: { code: 'stt_auth_failed', message: 'credentials rejected' }, retry_allowed: false }),
+    })
+    const result = await requestTranscription({
+      audio: new Blob([new Uint8Array(600)]),
+      languageCode: 'hi-IN',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result).toMatchObject({ status: 'failed', errorCode: 'stt_auth_failed', retryAllowed: false })
   })
 
   it('maps HTTP errors to failed, not an empty success', async () => {

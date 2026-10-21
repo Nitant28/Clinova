@@ -1,6 +1,8 @@
 import { EAR_HISTORY } from '@/features/questionnaire/schemas/ear'
 import { NOSE_HISTORY } from '@/features/questionnaire/schemas/nose'
 import { HISTORY_SCHEMAS } from '@/features/questionnaire/schemas'
+import { THROAT_HISTORY } from '@/features/questionnaire/schemas/throat'
+import { PATIENT_COMPLAINTS } from '@/features/intake/simple-complaints'
 
 describe('EAR_HISTORY schema', () => {
   it('has region set to "ear"', () => {
@@ -101,12 +103,34 @@ describe('HISTORY_SCHEMAS index', () => {
     expect(HISTORY_SCHEMAS).toHaveProperty('nose')
   })
 
-  it('does not export throat (not yet implemented)', () => {
-    expect(HISTORY_SCHEMAS).not.toHaveProperty('throat')
+  it('exports throat as an anatomical region', () => {
+    expect(HISTORY_SCHEMAS).toHaveProperty('throat')
+    expect(HISTORY_SCHEMAS.throat.region).toBe('throat')
+    expect(HISTORY_SCHEMAS.throat.chief_complaints.length).toBeGreaterThan(0)
   })
 
   it('schemas match their individual exports', () => {
     expect(HISTORY_SCHEMAS['ear']).toBe(EAR_HISTORY)
     expect(HISTORY_SCHEMAS['nose']).toBe(NOSE_HISTORY)
+    expect(HISTORY_SCHEMAS['throat']).toBe(THROAT_HISTORY)
+  })
+
+  it('every schema has unique symptom ids and non-empty options', () => {
+    for (const schema of Object.values(HISTORY_SCHEMAS)) {
+      const ids = schema.chief_complaints.map((s) => s.id)
+      expect(new Set(ids).size).toBe(ids.length)
+      for (const s of schema.chief_complaints) {
+        for (const f of s.details) expect(f.options.length).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('patient intake tags map to schema symptom ids for every region', () => {
+    for (const region of Object.keys(PATIENT_COMPLAINTS) as Array<keyof typeof PATIENT_COMPLAINTS>) {
+      const schemaIds = new Set(HISTORY_SCHEMAS[region].chief_complaints.map((s) => s.id))
+      for (const tag of PATIENT_COMPLAINTS[region]) {
+        expect(schemaIds.has(tag.id)).toBe(true)
+      }
+    }
   })
 })

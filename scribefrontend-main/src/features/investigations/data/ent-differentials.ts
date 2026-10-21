@@ -1,6 +1,6 @@
 export type EntDifferential = {
   id: string
-  region: 'ear' | 'nose' | 'both'
+  region: 'ear' | 'nose' | 'throat' | 'both'
   symptoms: string[]
   label: string
   explanation: string
@@ -51,17 +51,17 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['ear_itching', 'ear_discharge'],
     label: 'Otomycosis',
     explanation: 'Fungal canal infection. Itching is often more prominent than pain.',
-    icd10: 'H608',
-    icd10Name: 'Other otitis externa',
+    icd10: 'H608X9',
+    icd10Name: 'Other otitis externa, unspecified ear',
   },
   {
     id: 'tinnitus_snhl',
     region: 'ear',
     symptoms: ['tinnitus', 'reduced_hearing'],
-    label: 'Sensorineural hearing loss with tinnitus',
-    explanation: 'Inner-ear or nerve hearing loss. Confirm with audiometry before treating as conductive disease.',
-    icd10: 'H9110',
-    icd10Name: 'Presbycusis, unspecified ear',
+    label: 'Sensorineural hearing loss',
+    explanation: 'Inner-ear or nerve hearing loss, often with tinnitus. Confirm with audiometry before treating as conductive disease.',
+    icd10: 'H905',
+    icd10Name: 'Unspecified sensorineural hearing loss',
   },
   {
     id: 'bppv',
@@ -79,7 +79,7 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     label: 'Ménière disease',
     explanation: 'Episodic vertigo with fluctuating hearing loss, tinnitus, and aural fullness.',
     icd10: 'H8109',
-    icd10Name: 'Ménière disease, unspecified ear',
+    icd10Name: "Meniere's disease, unspecified ear",
   },
   {
     id: 'mastoiditis',
@@ -87,7 +87,7 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['swelling', 'ear_pain', 'ear_discharge'],
     label: 'Acute mastoiditis',
     explanation: 'Post-auricular swelling and tenderness after otitis media. Needs urgent review.',
-    icd10: 'H7000',
+    icd10: 'H70009',
     icd10Name: 'Acute mastoiditis without complications, unspecified ear',
   },
   {
@@ -96,8 +96,8 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['sneezing', 'nasal_discharge', 'nasal_obstruction', 'itching_nose_eyes'],
     label: 'Allergic rhinitis',
     explanation: 'Itchy nose, sneezing, and watery discharge, often seasonal or perennial.',
-    icd10: 'J301',
-    icd10Name: 'Allergic rhinitis due to pollen',
+    icd10: 'J309',
+    icd10Name: 'Allergic rhinitis, unspecified',
   },
   {
     id: 'acute_rs',
@@ -105,8 +105,8 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['nasal_discharge', 'nasal_obstruction', 'headache', 'fever'],
     label: 'Acute rhinosinusitis',
     explanation: 'Blocked nose, facial pressure, and mucopurulent discharge of short duration.',
-    icd10: 'J01',
-    icd10Name: 'Acute sinusitis',
+    icd10: 'J0190',
+    icd10Name: 'Acute sinusitis, unspecified',
   },
   {
     id: 'chronic_rs',
@@ -114,8 +114,8 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['nasal_obstruction', 'nasal_discharge', 'smell_disturbance', 'headache'],
     label: 'Chronic rhinosinusitis',
     explanation: 'Nasal blockage and discharge lasting more than 12 weeks. Examine for polyps.',
-    icd10: 'J32',
-    icd10Name: 'Chronic sinusitis',
+    icd10: 'J329',
+    icd10Name: 'Chronic sinusitis, unspecified',
   },
   {
     id: 'dns',
@@ -141,8 +141,8 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     symptoms: ['nasal_obstruction', 'smell_disturbance', 'nasal_discharge'],
     label: 'Nasal polyps',
     explanation: 'Pale grape-like masses causing blockage and reduced smell, often bilateral.',
-    icd10: 'J33',
-    icd10Name: 'Nasal polyp',
+    icd10: 'J339',
+    icd10Name: 'Nasal polyp, unspecified',
   },
   {
     id: 'osa_snoring',
@@ -153,9 +153,90 @@ export const ENT_DIFFERENTIALS: EntDifferential[] = [
     icd10: 'G4733',
     icd10Name: 'Obstructive sleep apnea (adult) (pediatric)',
   },
+  {
+    id: 'acute_pharyngitis',
+    region: 'throat',
+    symptoms: ['sore_throat', 'painful_swallowing', 'fever'],
+    label: 'Acute pharyngitis',
+    explanation: 'Sore throat with pharyngeal inflammation, usually viral. Assess tonsils and neck nodes.',
+    icd10: 'J029',
+    icd10Name: 'Acute pharyngitis, unspecified',
+  },
+  {
+    id: 'acute_tonsillitis',
+    region: 'throat',
+    symptoms: ['sore_throat', 'painful_swallowing', 'fever'],
+    label: 'Acute tonsillitis',
+    explanation: 'Painful swallowing with inflamed tonsils, with or without exudate.',
+    icd10: 'J0390',
+    icd10Name: 'Acute tonsillitis, unspecified',
+  },
+  {
+    id: 'chronic_tonsillitis',
+    region: 'throat',
+    symptoms: ['recurrent_throat_infections', 'sore_throat'],
+    label: 'Chronic tonsillitis',
+    explanation: 'Recurrent or persistent tonsil infection. Record episode frequency.',
+    icd10: 'J3501',
+    icd10Name: 'Chronic tonsillitis',
+  },
+  {
+    id: 'peritonsillar_abscess',
+    region: 'throat',
+    symptoms: ['painful_swallowing', 'sore_throat', 'voice_change'],
+    label: 'Peritonsillar abscess',
+    explanation: 'Unilateral throat pain, trismus, and uvula deviation. Needs urgent drainage assessment.',
+    icd10: 'J36',
+    icd10Name: 'Peritonsillar abscess',
+  },
+  {
+    id: 'acute_laryngitis',
+    region: 'throat',
+    symptoms: ['voice_change', 'sore_throat'],
+    label: 'Acute laryngitis',
+    explanation: 'Hoarseness of short duration, often after an upper respiratory infection or voice strain.',
+    icd10: 'J040',
+    icd10Name: 'Acute laryngitis',
+  },
+  {
+    id: 'vocal_nodules',
+    region: 'throat',
+    symptoms: ['voice_change'],
+    label: 'Vocal cord nodules',
+    explanation: 'Persistent hoarseness with voice overuse. Confirm on laryngoscopy.',
+    icd10: 'J382',
+    icd10Name: 'Nodules of vocal cords',
+  },
+  {
+    id: 'reflux',
+    region: 'throat',
+    symptoms: ['foreign_body_sensation', 'voice_change', 'sore_throat'],
+    label: 'Gastro-oesophageal / laryngopharyngeal reflux',
+    explanation: 'Globus sensation, throat clearing, and hoarseness with reflux symptoms.',
+    icd10: 'K219',
+    icd10Name: 'Gastro-esophageal reflux disease without esophagitis',
+  },
+  {
+    id: 'dysphagia',
+    region: 'throat',
+    symptoms: ['difficulty_swallowing'],
+    label: 'Dysphagia (symptom diagnosis)',
+    explanation: 'Use while the cause is being investigated. Progressive dysphagia with weight loss needs urgent work-up.',
+    icd10: 'R1310',
+    icd10Name: 'Dysphagia, unspecified',
+  },
+  {
+    id: 'neck_mass',
+    region: 'throat',
+    symptoms: ['neck_swelling'],
+    label: 'Neck swelling / mass',
+    explanation: 'Symptom code for a neck lump pending examination and imaging.',
+    icd10: 'R221',
+    icd10Name: 'Localized swelling, mass and lump, neck',
+  },
 ]
 
-export function differentialsFor(region: 'ear' | 'nose', symptomIds: string[]): EntDifferential[] {
+export function differentialsFor(region: 'ear' | 'nose' | 'throat', symptomIds: string[]): EntDifferential[] {
   const matched = ENT_DIFFERENTIALS.filter((d) => {
     if (d.region !== region && d.region !== 'both') return false
     if (!symptomIds.length) return true

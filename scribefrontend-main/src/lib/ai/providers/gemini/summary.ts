@@ -2,8 +2,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai'
 import { getGeminiApiKey } from '@/lib/ai/gemini-stt'
 import type { ClinicalSummaryInput, ClinicalSummaryProvider, ClinicalSummaryResult } from '@/lib/ai/contracts'
 import { buildStructuredVisitSummary } from '@/lib/ai/structured-summary'
-
-const MODEL = process.env.GEMINI_SUMMARY_MODEL?.trim() || process.env.GEMINI_ANALYZE_MODEL?.trim() || 'gemini-3.7-flash'
+import { GEMINI_TEXT_TIMEOUT_MS, geminiModelCandidates, geminiThinkingConfig, withGeminiModels } from '@/lib/ai/gemini-models'
 
 const SYSTEM = `You are an ENT consultant writing after a completed clinic visit.
 Return valid JSON only with keys:
@@ -41,25 +40,31 @@ export const geminiClinicalSummary: ClinicalSummaryProvider = {
     if (!apiKey) return fallback
 
     const genAI = new GoogleGenerativeAI(apiKey)
-    const models = [MODEL, 'gemini-3.7-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'].filter((m, i, arr) => arr.indexOf(m) === i)
-
-    for (const modelName of models) {
-      try {
-        const model = genAI.getGenerativeModel({
-          model: modelName,
-          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
-        })
+    const outcome = await withGeminiModels(
+      geminiModelCandidates('GEMINI_SUMMARY_MODEL', 'GEMINI_ANALYZE_MODEL'),
+      async (modelName, timeout) => {
+        const model = genAI.getGenerativeModel(
+          {
+            model: modelName,
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+              ...({ thinkingConfig: geminiThinkingConfig(modelName) } as Record<string, unknown>),
+            },
+          },
+          { timeout },
+        )
         const result = await model.generateContent(`${SYSTEM}\n\nSOURCE:\n${packInput(input)}`)
         const parsed = parseJson(result.response.text() ?? '')
         const visitReport = parsed.visitReport?.trim()
         const professionalBrief = parsed.professionalBrief?.trim()
-        if (!visitReport || !professionalBrief) continue
-        return { visitReport, professionalBrief, provider: 'gemini', model: modelName }
-      } catch {
-        continue
-      }
-    }
+        return visitReport && professionalBrief ? { visitReport, professionalBrief } : null
+      },
+      { deadlineMs: 35_000, perAttemptMs: GEMINI_TEXT_TIMEOUT_MS },
+    )
 
-    return fallback
+    // The structured fallback is labelled provider 'structured', never presented as AI output.
+    if (!outcome) return fallback
+    return { ...outcome.value, provider: 'gemini', model: outcome.model }
   },
 }

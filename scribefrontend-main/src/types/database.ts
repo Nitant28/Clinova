@@ -90,6 +90,11 @@ export type Patient = {
   symptom_duration: string | null
   symptom_severity: string | null
   preferred_language: string | null
+  address?: string | null
+  emergency_contact?: string | null
+  prior_treatment?: string | null
+  reported_medications?: string | null
+  known_allergies?: string | null
   abha_number: string | null
   abha_address: string | null
   erased_at: string | null
@@ -194,10 +199,39 @@ export type Consultation = {
   ai_summary: string | null
   professional_brief: string | null
   summary_provider: string | null
+  region?: 'ear' | 'nose' | 'throat' | null
+  follow_up?: FollowUpItem[] | null
+  follow_up_meta?: FollowUpMeta | null
+  diagnosis_source?: string | null
+  diagnosis_status?: 'working' | 'confirmed' | null
+  finalized_at?: string | null
+  finalized_by?: string | null
   status: ConsultationState
   consultation_date: string
   created_at: string
   updated_at: string
+}
+
+/** One transcript-grounded follow-up question and (optionally) the doctor's recorded answer. */
+export type FollowUpItem = {
+  id: string
+  text: string
+  gap: string
+  rationale: string
+  source: 'ai'
+  generated_at: string
+  answer: string | null
+  answer_source: 'doctor' | null
+  answered_by: string | null
+  answered_at: string | null
+}
+
+export type FollowUpMeta = {
+  input_hash: string
+  provider: string
+  model: string | null
+  generated_at: string
+  gaps: Array<{ category: string; description: string }>
 }
 
 export type ConsultationRecording = {
