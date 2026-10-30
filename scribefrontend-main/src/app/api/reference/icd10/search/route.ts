@@ -1,18 +1,10 @@
-import { promises as fs } from 'fs'
-import path from 'path'
 import { NextRequest, NextResponse } from 'next/server'
 import { getAuthorizedClinicContext } from '@/lib/security/auth'
+import { loadIcd10Index as loadIndex, type ICD10Entry, type IndexedEntry } from '@/lib/reference/icd10-index'
+
+export type { ICD10Entry }
 
 export const runtime = 'nodejs'
-
-// The 10 MB catalogue is read from disk on first use instead of being bundled into the route:
-// bundling it made every compile slow and every cold start parse it before auth even ran.
-const ICD_DATA_PATH = path.join(process.cwd(), 'data', 'icd', 'icd10cm_codes_2022-2.json')
-
-export interface ICD10Entry {
-  code: string
-  name: string
-}
 
 // --- Word-level Levenshtein with early termination -------------------------
 
@@ -54,45 +46,6 @@ function bestWordMatch(entryWords: string[], qt: string): number {
     }
   }
   return best
-}
-
-// --- Pre-built index (loaded once at module startup) -----------------------
-
-interface IndexedEntry extends ICD10Entry {
-  codeLower: string
-  nameLower: string
-  words: string[]   // meaningful words (len ≥ 3) from the description
-}
-
-function buildIndex(rawCodes: { code: string; description: string }[]): IndexedEntry[] {
-  return rawCodes
-    .map((e) => {
-      const nameLower = e.description.toLowerCase()
-      return {
-        code: e.code,
-        name: e.description,
-        codeLower: e.code.toLowerCase(),
-        nameLower,
-        words: nameLower.split(/[\s,\-()/;:]+/).filter((w) => w.length >= 3),
-      }
-    })
-    .sort((a, b) => a.code.localeCompare(b.code))
-}
-
-let indexPromise: Promise<IndexedEntry[]> | null = null
-
-/** Loads and indexes the catalogue once per server instance; a failed load is retried on the next request. */
-function loadIndex(): Promise<IndexedEntry[]> {
-  if (!indexPromise) {
-    indexPromise = fs
-      .readFile(ICD_DATA_PATH, 'utf8')
-      .then((text) => buildIndex(JSON.parse(text)))
-      .catch((err) => {
-        indexPromise = null
-        throw err
-      })
-  }
-  return indexPromise
 }
 
 // ---------------------------------------------------------------------------

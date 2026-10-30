@@ -5,7 +5,7 @@ import type { FollowUpInput } from './follow-up'
 export function followUpInputHash(input: FollowUpInput): string {
   const canonical = JSON.stringify({
     v: 1,
-    region: input.region,
+    region: input.region ?? null,
     transcript: input.transcript.trim(),
     history: input.verifiedHistory.map((h) => [h.label, Object.entries(h.details).sort()]),
     intake: input.intakeComplaint?.trim() ?? '',

@@ -105,7 +105,7 @@ describe('parseIntakePayload', () => {
     [{ dateOfBirth: '' }, /required/i],
     [{ dateOfBirth: '2030-01-01' }, /future/i],
     [{ dataCollectionConsentGranted: false }, /consent/i],
-    [{ chiefComplaint: '   ' }, /brings you/i],
+    [{ chiefComplaint: '   ' }, /suffering from/i],
     [{ phone: 'abc' }, /phone/i],
     [{ email: 'not-an-email' }, /email/i],
     [{ gender: 'unknown' }, /gender/i],

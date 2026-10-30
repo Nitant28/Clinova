@@ -4,6 +4,8 @@ import { createClient } from '@/lib/db/supabase/server'
 import { isValidStateTransition } from '@/lib/clinical/consultation-state'
 import { logAudit } from '@/lib/security/audit'
 import { isAnatomicalRegion } from '@/features/questionnaire/schemas'
+import { REQUIRED_LABELS, missingRequired, parseReport, reportColumns, reportToText, type SopReport } from '@/features/report/sop'
+import { formatPatientAge } from '@/lib/clinical/age'
 import type { ConsultationState } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
@@ -27,6 +29,7 @@ const TEXT_FIELDS = [
 ] as const
 
 const MAX_TEXT = 60_000
+const MAX_REPORT_JSON = 200_000
 const DIAGNOSIS_SOURCES = ['icd10cm_2022', 'clinic_quick_pick']
 const DIAGNOSIS_STATUSES = ['working', 'confirmed']
 
@@ -84,6 +87,13 @@ function buildPatch(body: Record<string, unknown>): Record<string, unknown> {
     if (body.region !== null && !isAnatomicalRegion(body.region)) throw new PatchError('region must be ear, nose, or throat', 400)
     patch.region = body.region
   }
+  if ('report' in body) {
+    if (!body.report || typeof body.report !== 'object' || Array.isArray(body.report)) throw new PatchError('report must be an object', 400)
+    if (JSON.stringify(body.report).length > MAX_REPORT_JSON) throw new PatchError('report is too large', 400)
+    // The report is the source of truth; the summary columns are derived from it, never sent separately.
+    // The signature is set only by the server when signing, never accepted from the client.
+    Object.assign(patch, reportColumns({ ...parseReport(body.report), signature: null }))
+  }
   return patch
 }
 
@@ -124,18 +134,50 @@ export async function PATCH(
       patch.status = requested
     }
 
+    const supabase = await createClient()
+
     if (patch.status === 'COMPLETED') {
-      const diagnosis = (('diagnosis_name' in patch ? patch.diagnosis_name : consultation.diagnosis_name) as string | null)?.trim()
-      const note = (
-        ('note_text' in patch ? patch.note_text : consultation.note_text) ||
-        ('clinical_notes' in patch ? patch.clinical_notes : consultation.clinical_notes)
-      ) as string | null
-      if (!diagnosis) {
-        return NextResponse.json({ error: 'A diagnosis is required before the consultation can be finalized.' }, { status: 422 })
+      const report: SopReport | null = 'report' in patch ? (patch.report as SopReport) : consultation.report ? parseReport(consultation.report) : null
+      if (!report) {
+        return NextResponse.json(
+          { error: 'Complete the consultation report before signing.', code: 'report_incomplete', missing: Object.keys(REQUIRED_LABELS) },
+          { status: 422 },
+        )
       }
-      if (!note?.trim()) {
-        return NextResponse.json({ error: 'A clinician-reviewed note is required before finalizing.' }, { status: 422 })
+      const [{ data: profile }, { data: patient }] = await Promise.all([
+        supabase.from('profiles').select('full_name, registration_number').eq('id', ctx.userId).maybeSingle(),
+        supabase
+          .from('patients')
+          .select('full_name, age, date_of_birth, gender, patient_number')
+          .eq('id', consultation.patient_id)
+          .eq('clinic_id', ctx.clinicId)
+          .maybeSingle(),
+      ])
+      const missing = missingRequired(report, profile?.registration_number)
+      if (missing.length) {
+        return NextResponse.json(
+          { error: `Complete before signing: ${missing.map((m) => REQUIRED_LABELS[m]).join(', ')}.`, code: 'report_incomplete', missing },
+          { status: 422 },
+        )
       }
+      const signedReport: SopReport = {
+        ...report,
+        signature: { doctor_name: profile?.full_name || ctx.userName || 'Doctor', registration_number: profile?.registration_number?.trim() || null },
+      }
+      const note = reportToText(signedReport, {
+        patientName: patient?.full_name ?? 'Patient',
+        patientAge: patient ? formatPatientAge(patient) : null,
+        gender: patient?.gender ?? null,
+        patientId: patient?.patient_number != null ? `#${patient.patient_number}` : null,
+        clinicName: ctx.clinicName || 'Clinic',
+        doctorName: signedReport.signature!.doctor_name,
+        registrationNumber: signedReport.signature!.registration_number,
+        date: new Date(consultation.consultation_date || Date.now()).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }),
+      })
+      Object.assign(patch, reportColumns(signedReport))
+      patch.note_text = note
+      patch.clinical_notes = note
+      patch.final_conclusion = report.diagnoses[0]?.name ?? null
       // Raw transcript is not retained once the doctor signs the record.
       patch.transcript_text = null
       patch.finalized_by = ctx.userId
@@ -146,7 +188,6 @@ export async function PATCH(
       return NextResponse.json({ error: 'No updatable fields provided' }, { status: 400 })
     }
 
-    const supabase = await createClient()
     // Compare-and-swap on status: two concurrent requests cannot both move the state machine,
     // and an edit can never land on a record that was finalized a moment earlier.
     const { data, error } = await supabase

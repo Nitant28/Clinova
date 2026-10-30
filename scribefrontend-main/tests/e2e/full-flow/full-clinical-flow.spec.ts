@@ -2,9 +2,9 @@
  * End-to-end clinical flow, in a real browser, against LOCAL Supabase + real Sarvam/Gemini:
  *   super admin → clinic → doctor invitation → doctor signs up and signs in → intake link →
  *   patient self check-in (with photo) → token in the doctor's queue → patient details →
- *   consultation: consent → recording (two-voice synthetic audio as the microphone) → diarized
- *   transcript → history extraction → follow-up questions → photo + video upload → diagnosis →
- *   prescription → signed note.
+ *   new consultation by name search → photo + video upload → recording (two-voice synthetic audio as the
+ *   microphone, consent given at check-in) → diarized transcript → SOP report drafted from the
+ *   conversation → follow-up questions → doctor completes required sections → signed report.
  * All people and clinical content are fictional.
  */
 import crypto from 'crypto'
@@ -20,7 +20,8 @@ const stamp = Date.now().toString(36)
 const ADMIN = { email: `e2e-admin-${stamp}@example.test`, password: `Adm!${crypto.randomBytes(9).toString('base64url')}` }
 const DOCTOR = { email: `e2e-doctor-${stamp}@example.test`, password: `Doc!${crypto.randomBytes(9).toString('base64url')}`, name: 'Dr. Kavya E2E' }
 const CLINIC = { name: `E2E ENT Clinic ${stamp}`, code: `E2E-${stamp}`.toUpperCase() }
-const PATIENT = { name: `Asha E2E ${stamp}`, dob: '1988-02-14', phone: '+91 90000 12345', complaint: 'Left ear pain for three days with discharge since last night' }
+const PATIENT = { name: `Asha E2E ${stamp}`, dob: '1988-02-14', phone: '+91 90000 12345', complaint: 'Ear pain; Ear discharge' }
+const REGISTRATION = 'MMC 2026/E2E/0001'
 
 async function createSuperAdmin() {
   const { data, error } = await db.auth.admin.createUser({ email: ADMIN.email, password: ADMIN.password, email_confirm: true })
@@ -35,8 +36,14 @@ async function createSuperAdmin() {
   if (profileError) throw new Error(`could not create admin profile: ${profileError.message}`)
 }
 
-async function continueStep(page: Page) {
-  await page.getByRole('button', { name: /^Continue/ }).click()
+/** Fills the dose and frequency of every prescription row the doctor has not completed yet. */
+async function completePrescriptions(page: Page) {
+  for (const [label, value] of [
+    [/^Dose for /, '1 tablet'],
+    [/^Frequency for /, 'Twice daily'],
+  ] as const) {
+    for (const field of await page.getByLabel(label).all()) if (!(await field.inputValue()).trim()) await field.fill(value)
+  }
 }
 
 test('admin → doctor → patient intake → consultation, end to end', async ({ browser }) => {
@@ -116,15 +123,20 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await patient.locator('#intake-dob').fill(PATIENT.dob)
     await patient.locator('#intake-gender').selectOption('female')
     await patient.locator('#intake-phone').fill(PATIENT.phone)
-    await patient.locator('#intake-what').fill(PATIENT.complaint)
-    await patient.locator('#intake-start').fill('3 days ago')
-    await patient.getByRole('radio', { name: 'Moderate' }).click()
-    await patient.getByText('Ear pain', { exact: true }).click()
+    // "I am suffering from": type part of a word and pick from the suggestions.
+    for (const [typed, pick] of [
+      ['ear p', 'Ear pain'],
+      ['ear d', 'Ear discharge'],
+    ] as const) {
+      await patient.locator('#intake-suffering').fill(typed)
+      await patient.getByRole('option', { name: new RegExp(`^${pick}`) }).first().click()
+    }
+    await patient.locator('#intake-meds').fill('Paracetamol 650')
     await patient.locator('#intake-allergies').fill('Penicillin')
     await patient.locator('input[type="file"]').setInputFiles(MEDIA.image)
     await expect(patient.getByText('Uploaded', { exact: true })).toBeVisible({ timeout: 60_000 })
-    await patient.getByText(/I explicitly consent/).click()
-    await patient.getByRole('button', { name: /Submit check-in/ }).click()
+    // One tap accepts the Terms & Conditions and submits.
+    await patient.getByRole('button', { name: /Agree & submit/ }).click()
     await expect(patient.getByText('You’re checked in')).toBeVisible({ timeout: 30_000 })
     queueToken = ((await patient.locator('p.font-mono').first().textContent()) ?? '').trim()
     expect(queueToken).toMatch(/\S+/)
@@ -139,30 +151,47 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await doctor.waitForURL(/\/patients\/[0-9a-f-]+$/)
     await expect(doctor.getByText('Penicillin').first()).toBeVisible()
     await expect(doctor.getByText(PATIENT.complaint).first()).toBeVisible()
-    await doctor.goBack()
-    await doctor.locator('tr', { hasText: PATIENT.name }).getByRole('link', { name: 'Start' }).click()
+  })
+
+  await test.step('new consultation: typing part of the name finds the patient', async () => {
+    await doctor.goto('/consultations/new')
+    await doctor.getByLabel('Search patient by name').fill(PATIENT.name.slice(0, 4).toUpperCase())
+    await doctor.getByRole('option', { name: new RegExp(PATIENT.name) }).click()
     await doctor.waitForURL(/\/consultations\/new\?patient_id=/)
   })
 
-  await test.step('consultation: patient, region and consent', async () => {
-    await expect(doctor.getByText(PATIENT.complaint)).toBeVisible()
+  await test.step('consultation step 1: check-in details, no region, no consent tab', async () => {
+    // "I am suffering from" replaces the region selector: prefilled from check-in, editable by the doctor.
+    for (const item of PATIENT.complaint.split('; ')) await expect(doctor.getByRole('button', { name: `Remove ${item}` })).toBeVisible()
+    await doctor.locator('#wiz-suffering').fill('fev')
+    await doctor.getByRole('option', { name: /^Fever/ }).first().click()
+    await expect(doctor.getByRole('button', { name: 'Remove Fever' })).toBeVisible()
     await expect(doctor.getByText('Penicillin')).toBeVisible()
-    await doctor.getByRole('radio', { name: /^ear/i }).click()
-    await continueStep(doctor)
-    await doctor.getByLabel(/Collection and use of health information/).check()
-    await doctor.getByLabel(/Recording this consultation/).check()
-    await doctor.getByLabel(/AI processing of the transcript/).check()
-    await continueStep(doctor)
+    await expect(doctor.getByText('Paracetamol 650')).toBeVisible()
+    await expect(doctor.getByRole('radio', { name: /^ear/i })).toHaveCount(0)
+    await expect(doctor.getByRole('navigation', { name: 'Consultation progress' }).getByText('Consent')).toHaveCount(0)
+    await doctor.getByRole('button', { name: 'Start consultation' }).click()
     await expect(doctor.getByRole('heading', { name: 'Record the consultation' })).toBeVisible()
+    await expect(doctor).toHaveURL(/\/consultations\/[0-9a-f-]{36}$/)
   })
 
-  await test.step('consultation: record, transcribe and diarize', async () => {
-    await doctor.getByRole('button', { name: /Start recording/ }).click()
-    await expect(doctor.getByRole('button', { name: /Stop & transcribe/ })).toBeVisible()
+  await test.step('consultation step 2: doctor uploads a photo and a video', async () => {
+    const panel = doctor.locator('section', { has: doctor.getByRole('heading', { name: /Photos & videos/ }) })
+    await panel.locator('input[type="file"]').first().setInputFiles([MEDIA.consultImage, MEDIA.video])
+    await expect(panel.getByText(/Uploading/)).toHaveCount(0, { timeout: 90_000 })
+    await expect(panel.getByRole('img').first()).toBeVisible({ timeout: 30_000 })
+  })
+
+  await test.step('consultation step 2: record; the report opens once it is transcribed', async () => {
+    // Consent was given with the check-in Terms & Conditions, so recording starts directly.
+    await doctor.getByRole('button', { name: /^Start recording/ }).click()
+    await expect(doctor.getByRole('button', { name: /Stop & create report/ })).toBeVisible()
     await doctor.waitForTimeout(19_000) // the synthetic conversation is ~17 s
-    await doctor.getByRole('button', { name: /Stop & transcribe/ }).click()
-    const transcript = doctor.locator('div.max-h-80')
-    await expect(transcript.getByText(/SPEAKER 1/).first()).toBeVisible({ timeout: 150_000 })
+    await doctor.getByRole('button', { name: /Stop & create report/ }).click()
+    await expect(doctor.getByRole('heading', { name: 'Ready to sign' })).toBeVisible({ timeout: 150_000 })
+    await doctor.getByRole('button', { name: /Conversation transcript/ }).click()
+    const transcript = doctor.locator('div.max-h-96')
+    await expect(transcript.getByText(/SPEAKER 1/).first()).toBeVisible()
     await expect(transcript.getByText(/SPEAKER 2/).first()).toBeVisible()
     const text = (await transcript.textContent()) ?? ''
     expect(text).toMatch(/ear/i)
@@ -171,61 +200,81 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     console.log(`E2E_TRANSCRIPT ${text.replace(/\s+/g, ' ').slice(0, 700)}`)
   })
 
-  await test.step('consultation: doctor uploads a photo and a video', async () => {
-    const panel = doctor.locator('section', { has: doctor.getByRole('heading', { name: /Clinical photos & videos/ }) })
-    await panel.locator('input[type="file"]').first().setInputFiles([MEDIA.consultImage, MEDIA.video])
-    await expect(panel.getByText(/Uploading/)).toHaveCount(0, { timeout: 90_000 })
-    await expect(panel.getByRole('img').first()).toBeVisible({ timeout: 30_000 })
+  await test.step('consultation step 3: the conversation is filed under the SOP headings', async () => {
+    await expect(doctor.getByText(/Filed from the conversation/)).toBeVisible({ timeout: 90_000 })
+    await expect(doctor.getByText('From conversation').first()).toBeVisible()
+    await expect(doctor.getByText('From check-in').first()).toBeVisible()
+    const filed = await doctor.locator('section[aria-labelledby="sop-2"] li').allTextContents()
+    console.log(`E2E_REPORT_DRAFT ${JSON.stringify(filed).slice(0, 700)}`)
   })
 
-  await test.step('consultation: history is extracted from the transcript', async () => {
-    await continueStep(doctor)
-    await expect(doctor.getByText(/symptoms? found in the transcript/)).toBeVisible({ timeout: 90_000 })
-    await expect(doctor.locator('input[type="checkbox"]:checked').first()).toBeVisible()
-    await continueStep(doctor)
-  })
-
-  await test.step('consultation: follow-up questions come from the conversation', async () => {
+  await test.step('consultation step 3: follow-up questions come from the conversation', async () => {
     await expect(doctor.getByText(/^Why:/).first()).toBeVisible({ timeout: 90_000 })
     const questions = await doctor.locator('li p.text-sm.font-medium').allTextContents()
     console.log(`E2E_FOLLOW_UPS ${JSON.stringify(questions)}`)
-    const answer = doctor.getByPlaceholder("Patient's answer, as you heard it").first()
-    if (await answer.isVisible()) await answer.fill('No hearing loss, no dizziness')
-    await continueStep(doctor)
   })
 
-  await test.step('consultation: diagnosis and prescription', async () => {
-    await doctor.getByRole('button', { name: 'Acute otitis media', exact: true }).click()
+  await test.step('consultation step 3: doctor completes what was not said, using the dropdowns', async () => {
+    await doctor.getByRole('combobox', { name: 'Add diagnosis' }).fill('acute oti')
+    await doctor.getByRole('option', { name: 'Acute otitis media', exact: true }).click()
+    await doctor.getByRole('combobox', { name: 'Add examination finding' }).fill('bulging')
+    await doctor.getByRole('option', { name: /tympanic membrane bulging/ }).click()
     await doctor.getByPlaceholder(/Search brand or ingredient/).fill('augmentin')
-    await doctor.getByRole('option').first().click()
-    await doctor.getByLabel(/^Dose for /).first().fill('1 tablet')
-    await doctor.getByLabel(/^Frequency for /).first().fill('Twice daily')
-    await doctor.getByLabel(/^Duration for /).first().fill('5 days')
-    await doctor.getByPlaceholder(/Otoscopy/).fill('Left TM bulging and congested. Right ear normal.')
-    await continueStep(doctor)
+    await doctor.getByRole('option', { name: /Augmentin/ }).first().click()
+    await completePrescriptions(doctor)
+    const followUp = doctor.getByRole('combobox', { name: 'Follow-up plan' })
+    if (await followUp.isVisible()) {
+      await followUp.fill('1 week')
+      await doctor.getByRole('option', { name: 'Review after 1 week' }).click()
+    }
+    // Signing stays blocked until the registration number is on file.
+    await expect(doctor.getByRole('button', { name: 'Sign report' })).toBeDisabled()
+    await doctor.locator('#sop-reg').fill(REGISTRATION)
+    await doctor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(doctor.getByRole('button', { name: 'Sign report' })).toBeEnabled({ timeout: 15_000 })
+    await expect(doctor.getByText('All changes saved')).toBeVisible({ timeout: 15_000 })
   })
 
-  await test.step('consultation: review and sign', async () => {
-    const note = doctor.locator('textarea.note-display')
-    await expect(note).toHaveValue(/Acute otitis media/i)
-    await doctor.getByLabel(/I have reviewed this note/).check()
-    await doctor.getByRole('button', { name: /Sign & finalize/ }).click()
-    await doctor.waitForURL(/\/consultations\/[0-9a-f-]{36}$/, { timeout: 60_000 })
-    await expect(doctor.getByText('Signed — read-only')).toBeVisible()
+  await test.step('consultation: sign and send to the patient', async () => {
+    await doctor.getByRole('button', { name: 'Sign report' }).click()
+    await expect(doctor.getByText('Signed record')).toBeVisible({ timeout: 60_000 })
+    await expect(doctor.getByText(`Reg. No. ${REGISTRATION}`)).toBeVisible()
+    await expect(doctor.getByRole('link', { name: /Send on WhatsApp/ })).toHaveAttribute('href', /^https:\/\/wa\.me\/919000012345\?text=/)
+  })
+
+  await test.step('opening the patient shows the complete report with all photos and videos', async () => {
+    const { data: p } = await db.from('patients').select('id').eq('full_name', PATIENT.name).single()
+    await doctor.goto(`/patients/${p!.id}`)
+    await expect(doctor.getByText('Signed record')).toBeVisible()
+    await expect(doctor.getByText('Acute otitis media').first()).toBeVisible()
+    const media = doctor.locator('section[aria-labelledby="media-title"]')
+    await expect(media.getByRole('img').first()).toBeVisible({ timeout: 30_000 })
   })
 
   await test.step('records are consistent in the database', async () => {
     const { data: clinic } = await db.from('clinics').select('id').eq('code', CLINIC.code).single()
-    const { data: patients } = await db.from('patients').select('id, date_of_birth, known_allergies, clinic_id').eq('full_name', PATIENT.name)
+    const { data: patients } = await db
+      .from('patients')
+      .select('id, date_of_birth, chief_complaint, reported_medications, clinic_id')
+      .eq('full_name', PATIENT.name)
     expect(patients).toHaveLength(1)
-    expect(patients![0].clinic_id).toBe(clinic!.id)
-    expect(patients![0].date_of_birth).toBe(PATIENT.dob)
+    expect(patients![0]).toMatchObject({ clinic_id: clinic!.id, date_of_birth: PATIENT.dob, chief_complaint: PATIENT.complaint, reported_medications: 'Paracetamol 650' })
+    const { data: consents } = await db.from('consents').select('consent_type').eq('patient_id', patients![0].id).eq('status', 'active')
+    expect(new Set(consents!.map((c) => c.consent_type))).toEqual(
+      new Set(['PATIENT_DATA_COLLECTION', 'CLINICAL_DOCUMENTATION', 'CONSULTATION_RECORDING', 'AI_PROCESSING']),
+    )
     const { data: consults } = await db
       .from('consultations')
-      .select('id, status, diagnosis_name, region, transcript_text, clinic_id, stt_job')
+      .select('id, status, region, report, note_text, transcript_text, clinic_id, stt_job')
       .eq('patient_id', patients![0].id)
     expect(consults).toHaveLength(1)
-    expect(consults![0]).toMatchObject({ status: 'COMPLETED', diagnosis_name: 'Acute otitis media', region: 'ear', clinic_id: clinic!.id, stt_job: null })
+    expect(consults![0]).toMatchObject({ status: 'COMPLETED', region: null, transcript_text: null, clinic_id: clinic!.id, stt_job: null })
+    const report = consults![0].report as { diagnoses: Array<{ name: string; code: string | null }>; chief_complaints: unknown[]; follow_up: unknown }
+    expect(report.diagnoses).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Acute otitis media', code: 'H6690' })]))
+    expect((report.chief_complaints as Array<{ text: string }>).some((c) => /fever/i.test(c.text))).toBe(true)
+    expect(report.follow_up).toBeTruthy()
+    expect(consults![0].note_text).toContain('CHIEF COMPLAINT')
+    expect(consults![0].note_text).toContain(`Reg. No. ${REGISTRATION}`)
     // The recording was held only while it was transcribed.
     const { data: leftover } = await db.storage.from('consultation-audio').list(`${clinic!.id}/${consults![0].id}`)
     expect(leftover ?? []).toHaveLength(0)

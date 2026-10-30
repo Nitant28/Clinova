@@ -47,7 +47,7 @@ export function PatientsView({ patients, q, page, pageSize, total, error }: Pati
       <PageHeader
         eyebrow="Records"
         title="Patients"
-        description="Everyone registered at this clinic. Open a chart or start a consultation."
+        description="Everyone registered at this clinic. Open a patient to see their complete report."
         actions={
           <>
             <Link href="/patients/new" className="btn-secondary">
@@ -149,8 +149,8 @@ export function PatientsView({ patients, q, page, pageSize, total, error }: Pati
                           <Stethoscope className="h-3.5 w-3.5" aria-hidden />
                           <span className="hidden sm:inline">Consult</span>
                         </Link>
-                        <Link href={`/patients/${p.id}`} className="btn-ghost btn-sm" aria-label={`Open chart for ${p.full_name}`}>
-                          Chart
+                        <Link href={`/patients/${p.id}`} className="btn-ghost btn-sm" aria-label={`Open report for ${p.full_name}`}>
+                          Report
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                         </Link>
                       </div>

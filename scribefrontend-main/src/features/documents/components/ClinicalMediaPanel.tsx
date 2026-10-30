@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import MediaGallery, { type ClinicalMediaItem } from '@/features/documents/components/MediaGallery'
 import MediaUpload from '@/features/documents/components/MediaUpload'
 
@@ -9,14 +9,25 @@ export default function ClinicalMediaPanel({
   consultationId,
   initialMedia,
   readOnly,
+  onItemsChange,
 }: {
   patientId: string
   consultationId?: string
   initialMedia: ClinicalMediaItem[]
   /** Gallery only (e.g. intake photos preview, finalized consultations). */
   readOnly?: boolean
+  /** Lets a parent keep new uploads visible when it shows another panel later (e.g. the next step). */
+  onItemsChange?: (items: ClinicalMediaItem[]) => void
 }) {
   const [items, setItems] = useState(initialMedia)
+  const notify = useRef(onItemsChange)
+  notify.current = onItemsChange
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    if (mounted.current) notify.current?.(items)
+    mounted.current = true
+  }, [items])
 
   return (
     <div className="space-y-4">

@@ -3,6 +3,8 @@ export type Profile = {
   full_name: string | null
   email: string | null
   avatar_url: string | null
+  /** Medical council registration number, printed in the report sign-off (migration 017). */
+  registration_number?: string | null
   role: 'doctor' | 'admin' | 'reception' | 'staff'
   platform_role: 'super_admin' | 'none'
   account_status: 'active' | 'suspended' | 'deactivated'
@@ -206,6 +208,8 @@ export type Consultation = {
   diagnosis_status?: 'working' | 'confirmed' | null
   finalized_at?: string | null
   finalized_by?: string | null
+  /** Structured SOP report (see features/report/sop.ts), migration 017. */
+  report?: unknown
   status: ConsultationState
   consultation_date: string
   created_at: string

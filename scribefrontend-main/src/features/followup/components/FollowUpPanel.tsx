@@ -37,7 +37,7 @@ export default function FollowUpPanel({
   onItemsChange,
 }: {
   consultationId: string
-  region: 'ear' | 'nose' | 'throat' | null
+  region?: 'ear' | 'nose' | 'throat' | null
   verified: Verified
   disabled?: boolean
   autoGenerate?: boolean
@@ -69,14 +69,14 @@ export default function FollowUpPanel({
 
   const generate = useCallback(
     async (force = false) => {
-      if (inFlight.current || !region) return
+      if (inFlight.current) return
       inFlight.current = true
       setStatus({ kind: 'generating' })
       try {
         const res = await fetch(`/api/consultations/${consultationId}/follow-up`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ region, verified, force }),
+          body: JSON.stringify({ region: region ?? null, verified, force }),
         })
         const json = await res.json().catch(() => ({}))
         if (json.items) apply(json)
@@ -149,13 +149,12 @@ export default function FollowUpPanel({
           </p>
         </div>
         {!disabled && (
-          <button type="button" className={ui.btnSecondary} onClick={() => generate(false)} disabled={busy || !region}>
+          <button type="button" className={ui.btnSecondary} onClick={() => generate(false)} disabled={busy}>
             {status.kind === 'generating' ? 'Analysing transcript…' : answered.length ? 'Update after answers' : 'Refresh'}
           </button>
         )}
       </div>
 
-      {!region && <p className={ui.alertWarn}>Select the anatomical region first.</p>}
 
       {status.kind === 'loading' && <SkeletonRows />}
       {status.kind === 'generating' && items.length === 0 && <SkeletonRows />}

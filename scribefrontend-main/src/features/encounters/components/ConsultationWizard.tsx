@@ -1,465 +1,351 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Check,
+  FileText,
   Loader2,
-  Mail,
-  MessageSquareQuote,
   Mic,
   Pause,
-  PenLine,
+  Pill,
   Play,
   RotateCcw,
+  Search,
   ShieldCheck,
-  Sparkles,
   Square,
   Stethoscope,
+  UserPlus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ui } from '@/components/ui/clinical-theme'
-import { HISTORY_SCHEMAS, ANATOMICAL_REGIONS, type AnatomicalRegion } from '@/features/questionnaire/schemas'
-import HistoryReview from '@/features/questionnaire/components/HistoryReview'
 import { useAudioRecorder } from '@/features/voice/hooks/useAudioRecorder'
 import TranscriptView from '@/components/clinical/TranscriptView'
-import DiagnosisPicker, { type DiagnosisValue } from '@/features/investigations/components/DiagnosisPicker'
-import { formatIcdCode } from '@/features/investigations/components/DiagnosisSearch'
-import PrescriptionEditor from '@/features/medications/components/PrescriptionEditor'
-import {
-  formatPrescriptionsForNote,
-  incompletePrescriptions,
-  serializePrescriptions,
-  type PrescriptionItem,
-} from '@/features/medications/prescription'
-import { generateNoteText } from '@/features/summaries/services/consultation-note'
-import { VisitSummaryCard } from '@/features/summaries/components/VisitSummaryCard'
 import ClinicalMediaPanel from '@/features/documents/components/ClinicalMediaPanel'
-import PrivacyNotice from '@/features/consent/components/PrivacyNotice'
-import FollowUpPanel from '@/features/followup/components/FollowUpPanel'
-import { formatFollowUpsForNote } from '@/features/followup/follow-up'
+import TermsDialog from '@/features/consent/components/TermsDialog'
 import DobField from '@/components/forms/DobField'
-import { formatDob, formatPatientAge, validateDateOfBirth } from '@/lib/clinical/age'
-import { analysisTextFromStoredTranscript } from '@/lib/transcript/document'
-import type { ConsultationState, FollowUpItem } from '@/types/database'
+import ConsultationReport from '@/features/report/components/ConsultationReport'
+import ConditionsCombobox from '@/features/intake/components/ConditionsCombobox'
+import { parseReport } from '@/features/report/sop'
+import { reportFromIntake } from '@/features/report/extraction'
+import type { ClinicalMediaItem } from '@/features/documents/components/MediaGallery'
+import type { WizardPatient } from '@/features/encounters/server/consultation-context'
+import { formatPatientAge, validateDateOfBirth } from '@/lib/clinical/age'
+import type { ConsentType, ConsultationState } from '@/types/database'
 
 const STEPS = [
   { key: 'patient', label: 'Patient' },
-  { key: 'consent', label: 'Consent' },
-  { key: 'recording', label: 'Recording' },
-  { key: 'history', label: 'History' },
-  { key: 'followup', label: 'Follow-up' },
-  { key: 'clinical', label: 'Diagnosis & Rx' },
-  { key: 'note', label: 'Review & sign' },
+  { key: 'record', label: 'Record' },
+  { key: 'report', label: 'Report' },
 ] as const
 
 type StepKey = (typeof STEPS)[number]['key']
 
-const REGION_HINTS: Partial<Record<AnatomicalRegion, string>> = {
-  ear: 'Otology',
-  nose: 'Rhinology & sinus',
-  throat: 'Laryngology & pharynx',
-}
+/** Everything the patient agrees to with the one-tap Terms & Conditions. */
+const ALL_CONSENTS: ConsentType[] = ['PATIENT_DATA_COLLECTION', 'CLINICAL_DOCUMENTATION', 'CONSULTATION_RECORDING', 'AI_PROCESSING']
 
-type PrefillPatient = {
-  id?: string
-  full_name?: string | null
-  age?: number | null
-  date_of_birth?: string | null
-  gender?: string | null
-  phone?: string | null
-  email?: string | null
-  chief_complaint?: string | null
-  known_allergies?: string | null
-} | null
-
-type PrefillMedia = {
+export type ResumeConsultation = {
   id: string
-  file_name: string | null
-  mime_type: string | null
-  storage_path?: string
-  source?: string | null
-  created_at?: string | null
+  status: ConsultationState
+  transcript_text: string | null
+  report: unknown
+  consultation_date: string | null
+  /** This visit's "I am suffering from", set when the consultation started. */
+  chief_complaint?: string | null
 }
 
 type Props = {
-  doctorId: string
-  doctorName: string
-  clinicId: string
-  prefillPatient?: PrefillPatient
-  intakeMedia?: PrefillMedia[]
+  doctor: { userId: string; name: string; registrationNumber: string | null }
+  clinicName: string
+  patient: WizardPatient | null
+  media: ClinicalMediaItem[]
+  consentTypes: ConsentType[]
+  /** An unsigned consultation being continued (from /consultations/[id]). */
+  consultation?: ResumeConsultation | null
 }
 
-type Detected = { symptom_id: string; evidence: string; details: Record<string, string | null> }
-
-type ExtractState =
-  | { kind: 'idle' }
-  | { kind: 'running' }
-  | { kind: 'done'; count: number; source: 'transcript' | 'intake'; dropped: number }
-  | { kind: 'error'; message: string; code?: string }
-
 class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string, readonly body?: Record<string, unknown>) {
+  constructor(message: string, readonly status: number) {
     super(message)
   }
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-  })
+  const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) {
     const message =
-      typeof json.error === 'string'
-        ? json.error
-        : json.error && typeof json.error === 'object' && typeof json.error.message === 'string'
-          ? json.error.message
-          : `Request failed (${res.status})`
-    throw new ApiError(message, res.status, typeof json.code === 'string' ? json.code : undefined, json)
+      typeof json.error === 'string' ? json.error : typeof json.error?.message === 'string' ? json.error.message : `Request failed (${res.status})`
+    throw new ApiError(message, res.status)
   }
   return json as T
 }
 
-export default function ConsultationWizard({ doctorName, prefillPatient, intakeMedia = [] }: Props) {
+const encounterLabel = (iso: string | null | undefined) =>
+  new Date(iso || Date.now()).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+
+/** "Ear pain; Fever" → ["Ear pain", "Fever"] (the check-in form joins its picks with '; '). */
+const splitComplaints = (value: string | null | undefined) =>
+  (value ?? '').split(';').map((s) => s.trim()).filter(Boolean)
+
+const doctorLabel = (name: string) => `Dr. ${name.replace(/^Dr\.?\s*/i, '')}`
+
+function initialStep(consultation: ResumeConsultation | null | undefined, patient: WizardPatient | null): StepKey {
+  if (!consultation) return 'patient'
+  if (consultation.report || consultation.transcript_text || ['CLINICAL_ENTRY', 'DOCTOR_REVIEW'].includes(consultation.status)) return 'report'
+  return patient ? 'record' : 'patient'
+}
+
+type SearchResult = { id: string; full_name: string | null; age: number | null; date_of_birth: string | null; gender: string | null; phone: string | null; patient_number: number | null; chief_complaint: string | null }
+
+/** Type part of a name ("TAN") and pick the patient ("Tanmay"); their check-in details load with them. */
+function PatientSearch() {
   const router = useRouter()
-  const inFlight = useRef(false)
-  const [stepIndex, setStepIndex] = useState(0)
-  const [saving, setSaving] = useState(false)
+  const id = useId()
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState<SearchResult[]>([])
+  const [loading, setLoading] = useState(false)
+  const [active, setActive] = useState(0)
+  const [opening, setOpening] = useState<string | null>(null)
+  const abort = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const term = q.trim()
+    abort.current?.abort()
+    if (term.length < 2) {
+      setResults([])
+      setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    abort.current = controller
+    setLoading(true)
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/patients?q=${encodeURIComponent(term)}`, { signal: controller.signal })
+        const json = await res.json().catch(() => ({}))
+        setResults(Array.isArray(json.patients) ? json.patients : [])
+        setActive(0)
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') setResults([])
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }, 180)
+    return () => {
+      clearTimeout(t)
+      controller.abort()
+    }
+  }, [q])
+
+  function open(p: SearchResult) {
+    setOpening(p.id)
+    router.push(`/consultations/new?patient_id=${p.id}`)
+  }
+
+  return (
+    <div className="relative">
+      <label htmlFor={id} className={ui.label}>
+        Search patient by name
+      </label>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden />
+        <input
+          id={id}
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-controls={`${id}-list`}
+          aria-autocomplete="list"
+          autoComplete="off"
+          autoFocus
+          className={cn(ui.input, 'pl-9')}
+          placeholder="Start typing, e.g. Tan"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault()
+              setActive((i) => Math.min(i + 1, results.length - 1))
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault()
+              setActive((i) => Math.max(i - 1, 0))
+            } else if (e.key === 'Enter' && results[active]) {
+              e.preventDefault()
+              open(results[active])
+            }
+          }}
+        />
+        {loading && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-subtle" aria-hidden />}
+      </div>
+      {results.length > 0 && (
+        <ul id={`${id}-list`} role="listbox" aria-label="Matching patients" className={ui.dropdown}>
+          {results.map((p, i) => (
+            <li
+              key={p.id}
+              role="option"
+              aria-selected={i === active}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                open(p)
+              }}
+              onMouseEnter={() => setActive(i)}
+              className={cn('flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5', i === active ? 'bg-brand-50' : '')}
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-ink">{p.full_name || 'Unnamed patient'}</span>
+                <span className="block truncate text-[11px] text-muted">
+                  {[formatPatientAge(p), p.gender, p.phone, p.chief_complaint].filter(Boolean).join(' · ') || 'No details'}
+                </span>
+              </span>
+              {opening === p.id ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand-600" aria-hidden />
+              ) : (
+                p.patient_number !== null && <span className="shrink-0 font-mono text-[11px] text-subtle">#{p.patient_number}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {q.trim().length >= 2 && !loading && results.length === 0 && <p className="mt-2 text-xs text-muted">No patient matches “{q.trim()}”. Add them as a walk-in below.</p>}
+    </div>
+  )
+}
+
+export default function ConsultationWizard({ doctor, clinicName, patient, media, consentTypes, consultation }: Props) {
+  const router = useRouter()
+  const [step, setStep] = useState<StepKey>(() => initialStep(consultation, patient))
+  const stepIndex = STEPS.findIndex((s) => s.key === step)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [patientId, setPatientId] = useState<string | null>(prefillPatient?.id ?? null)
-  const [consultationId, setConsultationId] = useState<string | null>(null)
-  const consultationIdRef = useRef<string | null>(null)
-  const [status, setStatus] = useState<ConsultationState>('CREATED')
+  const [consultationId, setConsultationId] = useState<string | null>(consultation?.id ?? null)
+  const [status] = useState<ConsultationState>(consultation?.status ?? 'CREATED')
+  const [encounterAt] = useState(() => consultation?.consultation_date ?? new Date().toISOString())
+  const [granted, setGranted] = useState<ConsentType[]>(consentTypes)
+  const [termsOpen, setTermsOpen] = useState(false)
+  // Photos and videos added while recording stay visible in the report step.
+  const [mediaItems, setMediaItems] = useState(media)
+  // Replaces the old anatomical-region selector: prefilled from check-in, editable by the doctor.
+  const [complaints, setComplaints] = useState<string[]>(() => splitComplaints(consultation?.chief_complaint ?? patient?.chief_complaint))
+  const [walkIn, setWalkIn] = useState({ full_name: '', date_of_birth: '', gender: '' as '' | 'male' | 'female' | 'other', phone: '', email: '' })
+  const hasRecordingConsent = granted.includes('CONSULTATION_RECORDING')
+  const hasAiConsent = granted.includes('AI_PROCESSING')
 
-  const [patientForm, setPatientForm] = useState({
-    full_name: prefillPatient?.full_name ?? '',
-    date_of_birth: prefillPatient?.date_of_birth ?? '',
-    gender: (prefillPatient?.gender ?? '') as '' | 'male' | 'female' | 'other',
-    phone: prefillPatient?.phone ?? '',
-    email: prefillPatient?.email ?? '',
-  })
-  const isExistingPatient = Boolean(prefillPatient?.id)
-  const intakeComplaint = prefillPatient?.chief_complaint?.trim() || null
-  const [region, setRegion] = useState<AnatomicalRegion | null>(null)
-
-  const [consents, setConsents] = useState({ data: false, recording: false, ai: false })
-  const [grantedConsents, setGrantedConsents] = useState({ recording: false, ai: false })
-
-  const [detected, setDetected] = useState<Detected[]>([])
-  const [verified, setVerified] = useState<Detected[]>([])
-  const [historyVersion, setHistoryVersion] = useState(0)
-  const [extract, setExtract] = useState<ExtractState>({ kind: 'idle' })
-  const autoExtractedFor = useRef<string | null>(null)
-
-  const [followUps, setFollowUps] = useState<FollowUpItem[]>([])
-  const [diagnosis, setDiagnosis] = useState<DiagnosisValue>({ code: '', name: '', source: null, status: null })
-  const [examination, setExamination] = useState('')
-  const [prescriptions, setPrescriptions] = useState<PrescriptionItem[]>([])
-  const [note, setNote] = useState('')
-  const [reviewed, setReviewed] = useState(false)
-  const [summary, setSummary] = useState<
-    | { kind: 'idle' }
-    | { kind: 'loading' }
-    | { kind: 'done'; visitReport: string; professionalBrief: string; provider: string }
-    | { kind: 'error'; message: string }
-  >({ kind: 'idle' })
-
-  const schema = region ? HISTORY_SCHEMAS[region] : null
-  const step = STEPS[stepIndex]
   const recorder = useAudioRecorder({
-    patientId,
+    patientId: patient?.id ?? null,
     consultationId,
     onError: (message) => setError(message),
+    // After recording, go straight to the report.
+    onTranscribed: () => setStep('report'),
   })
-  const transcript = recorder.transcript
-  const patientAgeLabel = formatPatientAge({ date_of_birth: patientForm.date_of_birth, age: prefillPatient?.age ?? null })
-  const verifiedForApi = useMemo(() => verified.map(({ symptom_id, details }) => ({ symptom_id, details })), [verified])
+  const transcript = recorder.transcript || consultation?.transcript_text || null
 
-  async function patchConsultation(body: Record<string, unknown>, idOverride?: string) {
-    const id = idOverride ?? consultationIdRef.current
-    if (!id) throw new Error('Consultation has not been created yet')
-    const json = await api<{ consultation: { status: ConsultationState } }>(`/api/consultations/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(body),
+  async function startConsultation(patientId: string, complaint: string | null) {
+    const created = await api<{ consultation: { id: string } }>('/api/consultations', {
+      method: 'POST',
+      body: JSON.stringify({ patientId, chiefComplaint: complaint ?? undefined }),
     })
-    if (json.consultation?.status) setStatus(json.consultation.status)
-    return json
+    setConsultationId(created.consultation.id)
+    // The URL now names this visit, so a reload continues it instead of starting a new one.
+    window.history.replaceState(null, '', `/consultations/${created.consultation.id}`)
+    return created.consultation.id
   }
 
-  async function ensureRecords() {
-    let pid = patientId
-    if (!pid) {
-      try {
-        const created = await api<{ patient: { id: string } }>('/api/patients', {
-          method: 'POST',
-          body: JSON.stringify({
-            fullName: patientForm.full_name.trim(),
-            dateOfBirth: patientForm.date_of_birth,
-            gender: patientForm.gender || undefined,
-            phone: patientForm.phone.trim() || undefined,
-            email: patientForm.email.trim() || undefined,
-          }),
-        })
-        pid = created.patient.id
-        setPatientId(pid)
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          throw new Error('A patient with these details already exists. Open them from Patients and start the consultation from their record.')
-        }
-        throw err
-      }
-    }
-
-    let cid = consultationIdRef.current
-    if (!cid) {
-      const created = await api<{ consultation: { id: string; status: ConsultationState } }>('/api/consultations', {
-        method: 'POST',
-        body: JSON.stringify({ patientId: pid, chiefComplaint: intakeComplaint ?? undefined }),
-      })
-      cid = created.consultation.id
-      consultationIdRef.current = cid
-      setConsultationId(cid)
-      setStatus(created.consultation.status)
-      await patchConsultation({ status: 'CONSENT_PENDING', region }, cid)
-    } else {
-      await patchConsultation({ region }, cid)
-    }
-    return { patientId: pid, consultationId: cid }
-  }
-
-  const runExtraction = useCallback(
-    async (source: 'transcript' | 'intake') => {
-      if (!region || !patientId) return
-      setExtract({ kind: 'running' })
-      setError(null)
-      try {
-        const json = await api<{ detected: Detected[]; dropped_ungrounded?: number }>('/api/ai/extract-history', {
-          method: 'POST',
-          body: JSON.stringify({ region, patientId, consultationId: consultationIdRef.current, source }),
-        })
-        const next = Array.isArray(json.detected) ? json.detected : []
-        // Keep anything the doctor already ticked; add what the AI found.
-        setDetected((prev) => {
-          const map = new Map(prev.map((d) => [d.symptom_id, d]))
-          next.forEach((d) => map.set(d.symptom_id, d))
-          const merged = Array.from(map.values())
-          setVerified(merged)
-          return merged
-        })
-        setHistoryVersion((v) => v + 1)
-        setExtract({ kind: 'done', count: next.length, source, dropped: json.dropped_ungrounded ?? 0 })
-      } catch (err) {
-        setExtract({
-          kind: 'error',
-          message: err instanceof Error ? err.message : 'History extraction failed',
-          code: err instanceof ApiError ? err.code : undefined,
-        })
-      }
-    },
-    [patientId, region],
-  )
-
-  // Extract once per transcript when the doctor reaches the History step (AI consent permitting).
-  useEffect(() => {
-    if (step.key !== 'history' || !transcript || !grantedConsents.ai || !region) return
-    const key = `${region}:${transcript.length}:${transcript.slice(0, 64)}`
-    if (autoExtractedFor.current === key) return
-    autoExtractedFor.current = key
-    void runExtraction('transcript')
-  }, [step.key, transcript, grantedConsents.ai, region, runExtraction])
-
-  function changeRegion(next: AnatomicalRegion) {
-    if (next === region) return
-    if (verified.length && !window.confirm('Changing the region clears the history selected for the current region. Continue?')) return
-    setRegion(next)
-    setDetected([])
-    setVerified([])
-    setHistoryVersion((v) => v + 1)
-    setDiagnosis({ code: '', name: '', source: null, status: null })
-    autoExtractedFor.current = null
-    if (consultationIdRef.current) void patchConsultation({ region: next }).catch(() => {})
-  }
-
-  function composeNote() {
-    return generateNoteText({
-      doctorName,
-      patientName: patientForm.full_name,
-      patientAge: patientAgeLabel,
-      region: region ?? undefined,
-      intakeComplaint,
-      verified,
-      followUps: formatFollowUpsForNote(followUps),
-      examination,
-      diagnosis: diagnosis.code ? `${diagnosis.name} (ICD-10 ${formatIcdCode(diagnosis.code)})` : undefined,
-      diagnosisStatus: diagnosis.status,
-      medications: formatPrescriptionsForNote(prescriptions),
-    })
-  }
-
-  async function requestSummary(composed: string) {
-    setSummary({ kind: 'loading' })
+  async function continueWithPatient() {
+    if (!patient || busy) return
+    setBusy(true)
+    setError(null)
     try {
-      const json = await api<{ visitReport: string; professionalBrief: string; provider: string }>('/api/summaries/professional', {
+      if (!consultationId) await startConsultation(patient.id, complaints.join('; ') || null)
+      setStep('record')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the consultation')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addWalkIn() {
+    if (busy) return
+    setError(null)
+    if (!walkIn.full_name.trim()) return setError('Patient name is required')
+    const dob = validateDateOfBirth(walkIn.date_of_birth)
+    if (dob.ok === false) return setError(dob.error)
+    setBusy(true)
+    try {
+      const created = await api<{ patient: { id: string } }>('/api/patients', {
         method: 'POST',
         body: JSON.stringify({
-          patientId,
-          consultationId: consultationIdRef.current,
-          transcript: transcript ? analysisTextFromStoredTranscript(transcript) : undefined,
-          note: composed,
-          diagnosis: diagnosis.code ? `${diagnosis.name} (${diagnosis.code})` : undefined,
-          examination,
-          medications: formatPrescriptionsForNote(prescriptions),
-          region,
-          patientName: patientForm.full_name,
-          verified,
+          fullName: walkIn.full_name.trim(),
+          dateOfBirth: walkIn.date_of_birth,
+          gender: walkIn.gender || undefined,
+          phone: walkIn.phone.trim() || undefined,
+          email: walkIn.email.trim() || undefined,
         }),
       })
-      setSummary({ kind: 'done', visitReport: json.visitReport, professionalBrief: json.professionalBrief, provider: json.provider })
+      router.push(`/consultations/new?patient_id=${created.patient.id}`)
     } catch (err) {
-      setSummary({ kind: 'error', message: err instanceof Error ? err.message : 'Summary unavailable' })
+      setBusy(false)
+      setError(
+        err instanceof ApiError && err.status === 409
+          ? 'This patient is already registered — search for them by name above.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not add the patient',
+      )
     }
   }
 
-  async function goNext() {
-    if (inFlight.current) return
-    inFlight.current = true
+  /** One tap: the patient agreed to the Terms & Conditions (all purposes), then recording starts. */
+  async function agreeAndRecord() {
+    if (!patient || !consultationId || busy) return
+    setBusy(true)
     setError(null)
-    setSaving(true)
     try {
-      const key: StepKey = step.key
-      if (key === 'patient') {
-        if (!patientForm.full_name.trim()) throw new Error('Patient name is required')
-        if (!isExistingPatient) {
-          const dob = validateDateOfBirth(patientForm.date_of_birth)
-          if (dob.ok === false) throw new Error(dob.error)
-        }
-        if (!region) throw new Error('Select the anatomical region (ear, nose, or throat)')
-        await ensureRecords()
-      }
-      if (key === 'consent') {
-        if (!consents.data) throw new Error('Data collection consent is required to document this consultation')
-        if (!patientId) throw new Error('Patient record is missing')
-        const types = ['PATIENT_DATA_COLLECTION', 'CLINICAL_DOCUMENTATION']
-        if (consents.recording) types.push('CONSULTATION_RECORDING')
-        if (consents.ai) types.push('AI_PROCESSING')
-        await api('/api/consents', {
-          method: 'POST',
-          body: JSON.stringify({ patientId, consultationId: consultationIdRef.current, types }),
-        })
-        setGrantedConsents({ recording: consents.recording, ai: consents.ai })
-        await patchConsultation({ status: 'CONSENT_GRANTED' })
-      }
-      if (key === 'recording') {
-        if (recorder.isRecording) throw new Error('Stop the recording before continuing')
-        if (recorder.isTranscribing) throw new Error('Wait for transcription to finish')
-      }
-      if (key === 'history' && region) {
-        await patchConsultation({ history_text: generateNoteText({ region, verified, intakeComplaint }) })
-      }
-      if (key === 'clinical') {
-        if (!diagnosis.code || !diagnosis.name) throw new Error('Select a diagnosis before continuing')
-        if (!diagnosis.status) throw new Error('Mark the diagnosis as working or confirmed')
-        const incomplete = incompletePrescriptions(prescriptions)
-        if (incomplete.length) throw new Error(`Enter dose and frequency for: ${incomplete.map((i) => i.name).join(', ')}`)
-        const composed = composeNote()
-        setNote(composed)
-        setReviewed(false)
-        await patchConsultation({
-          diagnosis_code: diagnosis.code,
-          diagnosis_name: diagnosis.name,
-          diagnosis_source: diagnosis.source,
-          diagnosis_status: diagnosis.status,
-          current_medications: serializePrescriptions(prescriptions),
-          examination_text: examination || null,
-          note_text: composed,
-          status: 'CLINICAL_ENTRY',
-        })
-        if (grantedConsents.ai) void requestSummary(composed)
-        else setSummary({ kind: 'error', message: 'AI processing consent was not given — no AI summary generated.' })
-      }
-      setStepIndex((i) => Math.min(i + 1, STEPS.length - 1))
+      await api('/api/consents', { method: 'POST', body: JSON.stringify({ patientId: patient.id, consultationId, types: ALL_CONSENTS }) })
+      setGranted(ALL_CONSENTS)
+      await recorder.start()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not continue')
+      setError(err instanceof Error ? err.message : 'Could not record the agreement')
     } finally {
-      setSaving(false)
-      inFlight.current = false
+      setBusy(false)
     }
   }
 
-  async function finish() {
-    const id = consultationIdRef.current
-    if (!id || inFlight.current) return
-    if (!reviewed) {
-      setError('Confirm that you have reviewed the note before signing.')
-      return
-    }
-    if (!note.trim()) {
-      setError('The note cannot be empty.')
-      return
-    }
-    inFlight.current = true
-    setSaving(true)
-    setError(null)
-    try {
-      const done = summary.kind === 'done' ? summary : null
-      await patchConsultation({
-        note_text: note,
-        clinical_notes: note,
-        final_conclusion: diagnosis.name || null,
-        ai_summary: done?.visitReport ?? null,
-        professional_brief: done?.professionalBrief ?? null,
-        summary_provider: done?.provider ?? null,
-        status: 'COMPLETED',
-      })
-      router.push(`/consultations/${id}`)
-      router.refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not complete consultation')
-      inFlight.current = false
-      setSaving(false)
-    }
-  }
-
-  const symptomIds = verified.map((v) => v.symptom_id)
-  const showMedia = Boolean(consultationId && patientId) && ['recording', 'history', 'followup', 'clinical'].includes(step.key)
+  const ageGender = patient ? [patient.age_label, patient.gender ? patient.gender.charAt(0).toUpperCase() + patient.gender.slice(1) : null].filter(Boolean).join(' · ') : ''
 
   return (
     <div className="min-h-full bg-canvas">
       <header className="sticky top-0 z-20 border-b border-line bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 lg:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-brand-glow">
               <Stethoscope className="h-5 w-5" aria-hidden />
             </span>
             <div className="min-w-0">
-              <p className="eyebrow">
-                New consultation · Step {stepIndex + 1} of {STEPS.length}
-              </p>
+              <p className="eyebrow">Consultation · Step {stepIndex + 1} of {STEPS.length}</p>
               <h1 className="truncate font-display text-lg font-bold tracking-tight text-ink">
-                {patientForm.full_name || 'New patient'}
-                {patientAgeLabel && <span className="ml-2 text-sm font-medium text-muted">{patientAgeLabel}</span>}
+                {patient?.full_name ?? 'New consultation'}
+                {ageGender && <span className="ml-2 text-sm font-medium text-muted">{ageGender}</span>}
               </h1>
             </div>
           </div>
-          <nav aria-label="Consultation progress" className="-mx-1 overflow-x-auto px-1 pb-0.5">
-            <ol className="flex min-w-max items-center lg:min-w-0">
+          <nav aria-label="Consultation progress">
+            <ol className="flex items-center gap-1.5">
               {STEPS.map((s, i) => {
                 const done = i < stepIndex
                 const current = i === stepIndex
                 return (
-                  <li key={s.key} className={cn('flex items-center', i < STEPS.length - 1 && 'lg:flex-1')} aria-current={current ? 'step' : undefined}>
+                  <li key={s.key} className="flex items-center gap-1.5" aria-current={current ? 'step' : undefined}>
                     <span
                       className={cn(
-                        'flex items-center gap-2 whitespace-nowrap rounded-full py-1 pl-1 pr-1 text-xs font-semibold transition',
-                        current && 'bg-brand-50 pr-3 text-brand-700 ring-1 ring-inset ring-brand-200',
-                        done && 'text-emerald-700 lg:pr-2',
-                        !done && !current && 'text-subtle lg:pr-2',
+                        'flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold',
+                        current && 'bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200',
+                        done && 'text-emerald-700',
+                        !done && !current && 'text-subtle',
                       )}
                     >
                       <span
@@ -467,17 +353,15 @@ export default function ConsultationWizard({ doctorName, prefillPatient, intakeM
                           'flex h-6 w-6 items-center justify-center rounded-full text-[11px] tabular-nums',
                           done && 'bg-emerald-500 text-white',
                           current && 'bg-brand-600 text-white shadow-brand-glow',
-                          !done && !current && 'bg-white text-subtle ring-1 ring-inset ring-line-strong',
+                          !done && !current && 'bg-white ring-1 ring-inset ring-line-strong',
                         )}
                         aria-hidden
                       >
                         {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
                       </span>
-                      <span className={cn(current ? 'inline' : 'hidden lg:inline')}>{s.label}</span>
+                      {s.label}
                     </span>
-                    {i < STEPS.length - 1 && (
-                      <span className={cn('mx-1.5 h-px w-4 lg:flex-1', done ? 'bg-emerald-300' : 'bg-line-strong')} aria-hidden />
-                    )}
+                    {i < STEPS.length - 1 && <span className={cn('h-px w-5', done ? 'bg-emerald-300' : 'bg-line-strong')} aria-hidden />}
                   </li>
                 )
               })}
@@ -494,10 +378,7 @@ export default function ConsultationWizard({ doctorName, prefillPatient, intakeM
           <div className={cn(ui.alertError, 'flex items-start justify-between gap-4')} role="alert">
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden />
-              <div>
-                <p className="font-semibold">Unable to continue</p>
-                <p className="mt-0.5 text-xs">{error}</p>
-              </div>
+              <p>{error}</p>
             </div>
             <button type="button" onClick={() => setError(null)} className="shrink-0 text-xs font-semibold text-rose-700 hover:text-rose-900">
               Dismiss
@@ -505,516 +386,312 @@ export default function ConsultationWizard({ doctorName, prefillPatient, intakeM
           </div>
         )}
 
-        {step.key === 'patient' && (
-          <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
-            <section className={ui.panel} aria-labelledby="patient-title">
-              <div className={ui.panelHeader}>
-                <div>
-                  <h2 id="patient-title" className={ui.panelTitle}>
-                    Patient details
-                  </h2>
-                  <p className="mt-1 text-xs text-muted">Confirm who you are seeing and the region you are examining.</p>
-                </div>
-                {isExistingPatient && <span className={cn(ui.chip, ui.chipNeutral)}>Registered patient</span>}
+        {step === 'patient' && !patient && (
+          <div className="mx-auto max-w-3xl space-y-5">
+            <section className={ui.panel} aria-labelledby="find-title">
+              <h2 id="find-title" className={cn(ui.panelTitle, 'mb-4')}>
+                Find the patient
+              </h2>
+              <PatientSearch />
+            </section>
+            <section className={ui.panel} aria-labelledby="walkin-title">
+              <div className="mb-4 flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-brand-600" aria-hidden />
+                <h2 id="walkin-title" className={ui.panelTitle}>
+                  New walk-in patient
+                </h2>
               </div>
-              {isExistingPatient ? (
-                <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="wiz-name" className={ui.label}>
+                    Patient name *
+                  </label>
+                  <input
+                    id="wiz-name"
+                    className={ui.input}
+                    autoComplete="off"
+                    placeholder="Full name"
+                    value={walkIn.full_name}
+                    onChange={(e) => setWalkIn({ ...walkIn, full_name: e.target.value })}
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <DobField id="wiz-dob" variant="clinical" value={walkIn.date_of_birth} onChange={(value) => setWalkIn({ ...walkIn, date_of_birth: value })} />
                   <div>
-                    <dt className={ui.label}>Name</dt>
-                    <dd className="font-medium text-ink">{patientForm.full_name}</dd>
+                    <label htmlFor="wiz-gender" className={ui.label}>
+                      Gender
+                    </label>
+                    <select
+                      id="wiz-gender"
+                      className={ui.input}
+                      value={walkIn.gender}
+                      onChange={(e) => setWalkIn({ ...walkIn, gender: e.target.value as typeof walkIn.gender })}
+                    >
+                      <option value="">Select</option>
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="wiz-phone" className={ui.label}>
+                      Phone
+                    </label>
+                    <input id="wiz-phone" className={ui.input} inputMode="tel" placeholder="+91" value={walkIn.phone} onChange={(e) => setWalkIn({ ...walkIn, phone: e.target.value })} />
                   </div>
                   <div>
-                    <dt className={ui.label}>Date of birth / age</dt>
-                    <dd className="font-medium text-ink">
-                      {formatDob(prefillPatient?.date_of_birth) ?? 'Not recorded'}
-                      {patientAgeLabel ? ` · ${patientAgeLabel}` : ''}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className={ui.label}>Gender</dt>
-                    <dd className="font-medium capitalize text-ink">{prefillPatient?.gender || 'Not recorded'}</dd>
-                  </div>
-                  <div>
-                    <dt className={ui.label}>Phone</dt>
-                    <dd className="font-mono text-ink">{prefillPatient?.phone || 'Not recorded'}</dd>
-                  </div>
-                  {prefillPatient?.known_allergies && (
-                    <div className="sm:col-span-2">
-                      <dt className={ui.label}>Reported allergies</dt>
-                      <dd className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-800">
-                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-                        {prefillPatient.known_allergies}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-              ) : (
-                <div className="space-y-4">
-                  <div>
-                    <label htmlFor="wiz-name" className={ui.label}>
-                      Patient name *
+                    <label htmlFor="wiz-email" className={ui.label}>
+                      Email
                     </label>
                     <input
-                      id="wiz-name"
+                      id="wiz-email"
                       className={ui.input}
-                      autoComplete="off"
-                      placeholder="Full name"
-                      value={patientForm.full_name}
-                      onChange={(e) => setPatientForm({ ...patientForm, full_name: e.target.value })}
+                      type="email"
+                      placeholder="name@example.com"
+                      value={walkIn.email}
+                      onChange={(e) => setWalkIn({ ...walkIn, email: e.target.value })}
                     />
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <DobField
-                      id="wiz-dob"
-                      variant="clinical"
-                      value={patientForm.date_of_birth}
-                      onChange={(value) => setPatientForm({ ...patientForm, date_of_birth: value })}
-                    />
-                    <div>
-                      <label htmlFor="wiz-gender" className={ui.label}>
-                        Gender
-                      </label>
-                      <select
-                        id="wiz-gender"
-                        className={ui.input}
-                        value={patientForm.gender}
-                        onChange={(e) => setPatientForm({ ...patientForm, gender: e.target.value as typeof patientForm.gender })}
-                      >
-                        <option value="">Select</option>
-                        <option value="male">Male</option>
-                        <option value="female">Female</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="wiz-phone" className={ui.label}>
-                        Phone
-                      </label>
-                      <input
-                        id="wiz-phone"
-                        className={ui.input}
-                        inputMode="tel"
-                        placeholder="+91"
-                        value={patientForm.phone}
-                        onChange={(e) => setPatientForm({ ...patientForm, phone: e.target.value })}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="wiz-email" className={ui.label}>
-                        Email
-                      </label>
-                      <input
-                        id="wiz-email"
-                        className={ui.input}
-                        type="email"
-                        placeholder="name@example.com"
-                        value={patientForm.email}
-                        onChange={(e) => setPatientForm({ ...patientForm, email: e.target.value })}
-                      />
-                    </div>
-                  </div>
                 </div>
-              )}
-
-              <fieldset className="mt-6 border-t border-line pt-5">
-                <legend className="sr-only">Anatomical region</legend>
-                <p className={ui.label} aria-hidden>
-                  Anatomical region *
-                </p>
-                <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="Anatomical region">
-                  {ANATOMICAL_REGIONS.map((r) => {
-                    const active = region === r
-                    return (
-                      <button
-                        key={r}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => changeRegion(r)}
-                        className={cn(
-                          'group relative flex flex-col items-start gap-1 rounded-xl border px-4 py-3.5 text-left transition',
-                          active
-                            ? 'border-brand-400 bg-brand-50 ring-4 ring-brand-500/10'
-                            : 'border-line-strong bg-white hover:border-brand-200 hover:bg-surface-raised',
-                        )}
-                      >
-                        <span className={cn('text-sm font-semibold capitalize', active ? 'text-brand-700' : 'text-ink')}>{r}</span>
-                        <span className="text-[11px] text-muted">{REGION_HINTS[r] ?? 'ENT region'}</span>
-                        {active && (
-                          <span className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-white">
-                            <Check className="h-3 w-3" strokeWidth={3} aria-hidden />
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
+                <div className="flex justify-end">
+                  <button type="button" className={ui.btnPrimary} onClick={addWalkIn} disabled={busy}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <UserPlus className="h-4 w-4" aria-hidden />}
+                    Add patient &amp; continue
+                  </button>
                 </div>
-                <p className="mt-3 text-xs text-muted">Symptoms are captured from the consultation recording in the next steps — no checklist needed here.</p>
-              </fieldset>
+              </div>
             </section>
+          </div>
+        )}
 
-            <aside className="space-y-5">
-              <section className={ui.panel} aria-labelledby="intake-title">
-                <h2 id="intake-title" className={cn(ui.panelTitle, 'mb-3 flex items-center gap-2')}>
-                  <MessageSquareQuote className="h-4 w-4 text-brand-600" aria-hidden />
-                  Patient&apos;s own words
+        {step === 'patient' && patient && (
+          <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+            <section className={ui.panel} aria-labelledby="patient-title">
+              <div className={ui.panelHeader}>
+                <h2 id="patient-title" className={ui.panelTitle}>
+                  Patient details
                 </h2>
-                {intakeComplaint ? (
-                  <blockquote className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm leading-relaxed text-amber-900">
-                    &ldquo;{intakeComplaint}&rdquo;
-                  </blockquote>
-                ) : (
-                  <p className="rounded-xl border border-dashed border-line-strong bg-surface-raised p-3.5 text-xs text-muted">
-                    No intake form for this visit.
-                  </p>
+                {!consultation && (
+                  <Link href="/consultations/new" className={ui.btnGhost}>
+                    Change patient
+                  </Link>
                 )}
+              </div>
+              <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+                {[
+                  ['Name', patient.full_name],
+                  ['Date of birth / age', [patient.dob_label, patient.age_label].filter(Boolean).join(' · ') || 'Not recorded'],
+                  ['Gender', patient.gender ? patient.gender.charAt(0).toUpperCase() + patient.gender.slice(1) : 'Not recorded'],
+                  ['Phone', patient.phone || 'Not recorded'],
+                  ['Patient ID', patient.patient_number !== null ? `#${patient.patient_number}` : '—'],
+                  ['Token', patient.queue_token ?? '—'],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <dt className={ui.label}>{k}</dt>
+                    <dd className="font-medium text-ink">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="mt-6 grid gap-4 border-t border-line pt-5 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label htmlFor="wiz-suffering" className={cn(ui.label, 'flex items-center gap-1.5')}>
+                    <FileText className="h-3.5 w-3.5 text-brand-600" aria-hidden />I am suffering from
+                  </label>
+                  <ConditionsCombobox
+                    endpoint="/api/reference/conditions"
+                    inputId="wiz-suffering"
+                    describedBy="wiz-suffering-hint"
+                    value={complaints}
+                    onChange={setComplaints}
+                  />
+                  <p id="wiz-suffering-hint" className="mt-1.5 text-xs text-muted">
+                    {patient.chief_complaint ? 'From the patient’s check-in. Add or remove as you confirm with the patient.' : 'Not filled at check-in — type to search, e.g. “co” for cough.'}
+                  </p>
+                </div>
+                <div>
+                  <p className={cn(ui.label, 'flex items-center gap-1.5')}>
+                    <Pill className="h-3.5 w-3.5 text-brand-600" aria-hidden />
+                    Current medicines
+                  </p>
+                  <p className="text-sm text-ink">{patient.reported_medications || 'None reported'}</p>
+                </div>
+                <div>
+                  <p className={cn(ui.label, 'flex items-center gap-1.5')}>
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600" aria-hidden />
+                    Allergies
+                  </p>
+                  <p className={cn('text-sm', patient.known_allergies ? 'font-semibold text-rose-700' : 'text-ink')}>{patient.known_allergies || 'None reported'}</p>
+                </div>
+              </div>
+            </section>
+            <aside>
+              <section className={ui.panel}>
+                <h2 className={cn(ui.panelTitle, 'mb-3')}>Photos &amp; documents</h2>
+                {media.length ? <ClinicalMediaPanel patientId={patient.id} initialMedia={media} readOnly /> : <p className="text-xs text-muted">None uploaded at check-in.</p>}
               </section>
-              {intakeMedia.length > 0 && (
-                <section className={ui.panel}>
-                  <h2 className={cn(ui.panelTitle, 'mb-3')}>Photos from intake</h2>
-                  <ClinicalMediaPanel patientId={prefillPatient!.id!} initialMedia={intakeMedia} readOnly />
-                </section>
-              )}
             </aside>
           </div>
         )}
 
-        {step.key === 'consent' && (
-          <section className={cn(ui.panel, 'mx-auto max-w-3xl space-y-4')} aria-labelledby="consent-title">
-            <div className={ui.panelHeader}>
-              <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100">
-                  <ShieldCheck className="h-[18px] w-[18px]" aria-hidden />
-                </span>
+        {step === 'record' && patient && consultationId && (
+          <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+            <section className={ui.panel} aria-labelledby="rec-title">
+              <div className={ui.panelHeader}>
                 <div>
-                  <h2 id="consent-title" className={ui.panelTitle}>
-                    Patient consent for this consultation
+                  <h2 id="rec-title" className={ui.panelTitle}>
+                    Record the consultation
                   </h2>
-                  <p className="mt-0.5 text-xs text-muted">Read the notice with the patient, then record what they agree to.</p>
+                  <p className="mt-1 text-xs text-muted">
+                    Up to {Math.round(recorder.maxRecordingSeconds / 60)} minutes. Doctor and patient are labelled separately; the audio is deleted once the
+                    transcript is ready. The report opens as soon as it is transcribed.
+                  </p>
                 </div>
               </div>
-            </div>
-            <div className="max-h-72 overflow-y-auto rounded-xl border border-line bg-surface-raised p-4 text-ink-soft">
-              <PrivacyNotice compact contactName={doctorName} />
-            </div>
-            <div className="space-y-2.5">
-              {(
-                [
-                  ['data', 'Collection and use of health information for this visit (required)'],
-                  ['recording', 'Recording this consultation so it can be transcribed (the audio is deleted once the transcript is ready)'],
-                  ['ai', 'AI processing of the transcript to draft history, follow-up questions and summaries for doctor review (processed outside India by Google Gemini)'],
-                ] as const
-              ).map(([key, label]) => (
-                <label
-                  key={key}
+              <div
+                className={cn(
+                  'flex flex-col items-center gap-4 rounded-2xl border px-6 py-8 text-center transition',
+                  recorder.isRecording ? 'border-rose-200 bg-rose-50/50' : 'border-dashed border-line-strong bg-surface-raised',
+                )}
+                aria-live="polite"
+              >
+                <span
                   className={cn(
-                    'flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-sm transition',
-                    consents[key] ? 'border-brand-300 bg-brand-50/60 text-ink' : 'border-line-strong bg-white text-ink-soft hover:border-brand-200',
+                    'flex h-16 w-16 items-center justify-center rounded-full ring-8 transition',
+                    recorder.isRecording ? 'bg-rose-600 text-white ring-rose-100' : 'bg-white text-brand-600 shadow-card ring-brand-50',
+                    recorder.isRecording && !recorder.isPaused && 'animate-pulse',
                   )}
                 >
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 rounded accent-brand-600"
-                    checked={consents[key]}
-                    onChange={(e) => setConsents({ ...consents, [key]: e.target.checked })}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-muted">If the patient declines recording or AI processing, continue — those steps will be documented manually.</p>
-          </section>
-        )}
-
-        {step.key === 'recording' && (
-          <section className={ui.panel} aria-labelledby="rec-title">
-            <div className={ui.panelHeader}>
-              <div>
-                <h2 id="rec-title" className={ui.panelTitle}>
-                  Record the consultation
-                </h2>
-                <p className="mt-1 text-xs text-muted">
-                  Record the whole visit — up to {Math.round(recorder.maxRecordingSeconds / 60)} minutes. Hindi is written in Roman script and English
-                  stays English; doctor and patient are labelled as separate speakers. The audio is deleted once the transcript is ready.
-                </p>
-              </div>
-              <span className={cn(ui.chip, ui.chipNeutral)}>State: {status}</span>
-            </div>
-            {!grantedConsents.recording ? (
-              <p className={ui.alertWarn}>The patient did not consent to recording. Continue and document the history manually.</p>
-            ) : (
-              <div className="space-y-4">
-                <div
-                  className={cn(
-                    'flex flex-col items-center gap-4 rounded-2xl border px-6 py-8 text-center transition',
-                    recorder.isRecording ? 'border-rose-200 bg-rose-50/50' : 'border-dashed border-line-strong bg-surface-raised',
-                  )}
-                  aria-live="polite"
-                >
-                  <span
-                    className={cn(
-                      'flex h-16 w-16 items-center justify-center rounded-full ring-8 transition',
-                      recorder.isRecording ? 'bg-rose-600 text-white ring-rose-100' : 'bg-white text-brand-600 shadow-card ring-brand-50',
-                      recorder.isRecording && !recorder.isPaused && 'animate-pulse',
-                    )}
-                  >
-                    {recorder.isTranscribing ? <Loader2 className="h-7 w-7 animate-spin" aria-hidden /> : <Mic className="h-7 w-7" aria-hidden />}
-                  </span>
-                  {recorder.isRecording ? (
-                    <div>
-                      <p className="font-display text-3xl font-bold tabular-nums tracking-tight text-ink">{recorder.formatElapsed(recorder.elapsed)}</p>
-                      <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-600">
-                        <span className={cn('h-2 w-2 rounded-full bg-rose-500', !recorder.isPaused && 'animate-pulse')} />
-                        {recorder.isPaused ? 'Paused' : 'Recording'}
-                      </p>
-                    </div>
-                  ) : recorder.isTranscribing ? (
-                    <p className="text-sm font-medium text-brand-700">{recorder.progressNote ?? 'Transcribing…'}</p>
-                  ) : (
-                    <p className="text-sm text-muted">{transcript ? 'Transcript ready — you can record again if needed.' : 'Start recording when the patient is ready.'}</p>
-                  )}
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {!recorder.isRecording ? (
-                      <button type="button" className={ui.btnDanger} onClick={() => recorder.start()} disabled={recorder.isTranscribing || !consultationId}>
+                  {recorder.isTranscribing ? <Loader2 className="h-7 w-7 animate-spin" aria-hidden /> : <Mic className="h-7 w-7" aria-hidden />}
+                </span>
+                {recorder.isRecording ? (
+                  <div>
+                    <p className="font-display text-3xl font-bold tabular-nums tracking-tight text-ink">{recorder.formatElapsed(recorder.elapsed)}</p>
+                    <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-rose-600">
+                      <span className={cn('h-2 w-2 rounded-full bg-rose-500', !recorder.isPaused && 'animate-pulse')} />
+                      {recorder.isPaused ? 'Paused' : 'Recording'}
+                    </p>
+                  </div>
+                ) : recorder.isTranscribing ? (
+                  <p className="text-sm font-medium text-brand-700">{recorder.progressNote ?? 'Transcribing…'}</p>
+                ) : (
+                  <p className="text-sm text-muted">{transcript ? 'Transcript ready.' : 'Start when the patient is ready.'}</p>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {!recorder.isRecording ? (
+                    hasRecordingConsent ? (
+                      <button type="button" className={ui.btnDanger} onClick={() => recorder.start()} disabled={recorder.isTranscribing || busy}>
                         <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden />
                         {transcript ? 'Record again' : 'Start recording'}
                       </button>
                     ) : (
-                      <>
-                        {recorder.isPaused ? (
-                          <button type="button" className={ui.btnSecondary} onClick={recorder.resume}>
-                            <Play className="h-4 w-4" aria-hidden />
-                            Resume
-                          </button>
-                        ) : (
-                          <button type="button" className={ui.btnSecondary} onClick={recorder.pause}>
-                            <Pause className="h-4 w-4" aria-hidden />
-                            Pause
-                          </button>
-                        )}
-                        <button type="button" className={ui.btnPrimary} onClick={() => recorder.stop()}>
-                          <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-                          Stop &amp; transcribe
+                      <div className="flex flex-col items-center gap-2">
+                        <button type="button" className={ui.btnDanger} onClick={agreeAndRecord} disabled={recorder.isTranscribing || busy}>
+                          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ShieldCheck className="h-4 w-4" aria-hidden />}
+                          Patient agreed to Terms · Start recording
                         </button>
-                      </>
-                    )}
-                    {recorder.canRetry && !recorder.isTranscribing && (
-                      <button type="button" className={ui.btnSecondary} onClick={() => recorder.retry()}>
-                        <RotateCcw className="h-4 w-4" aria-hidden />
-                        Retry transcription
+                        <p className="text-[11px] text-muted">
+                          By tapping, you confirm the patient agreed to the{' '}
+                          <button type="button" className="font-semibold text-brand-700 underline underline-offset-2" onClick={() => setTermsOpen(true)}>
+                            Terms &amp; Conditions
+                          </button>
+                          .
+                        </p>
+                      </div>
+                    )
+                  ) : (
+                    <>
+                      {recorder.isPaused ? (
+                        <button type="button" className={ui.btnSecondary} onClick={recorder.resume}>
+                          <Play className="h-4 w-4" aria-hidden />
+                          Resume
+                        </button>
+                      ) : (
+                        <button type="button" className={ui.btnSecondary} onClick={recorder.pause}>
+                          <Pause className="h-4 w-4" aria-hidden />
+                          Pause
+                        </button>
+                      )}
+                      <button type="button" className={ui.btnPrimary} onClick={() => recorder.stop()}>
+                        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+                        Stop &amp; create report
                       </button>
-                    )}
-                  </div>
-                </div>
-                {recorder.fallbackNote && <p className={ui.alertWarn}>{recorder.fallbackNote}</p>}
-                {recorder.transcriptionStatus === 'failed' && !recorder.canRetry && (
-                  <p className="text-xs text-muted">Record again, or continue and document the history manually.</p>
-                )}
-                {transcript ? (
-                  <div>
-                    <p className={ui.label}>Transcript</p>
-                    <div className={cn(ui.inset, 'max-h-80 overflow-y-auto p-4 text-xs')}>
-                      <TranscriptView transcript={transcript} />
-                    </div>
-                  </div>
-                ) : (
-                  !recorder.isRecording && !recorder.isTranscribing && <p className="text-center text-xs text-subtle">No transcript yet.</p>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {step.key === 'history' && schema && (
-          <section className="space-y-4" aria-labelledby="history-title">
-            <div className={ui.panel}>
-              <div className={ui.panelHeader}>
-                <div>
-                  <h2 id="history-title" className={ui.panelTitle}>
-                    History — <span className="capitalize">{region}</span>
-                  </h2>
-                  <p className="mt-1 text-xs text-muted">
-                    Items found by AI quote the transcript as evidence. Tick, untick and complete details — only what you confirm is kept.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {transcript && grantedConsents.ai && (
-                    <button type="button" className={ui.btnSecondary} onClick={() => runExtraction('transcript')} disabled={extract.kind === 'running'}>
-                      <Sparkles className="h-4 w-4" aria-hidden />
-                      {extract.kind === 'running' ? 'Extracting…' : 'Re-extract from transcript'}
-                    </button>
+                    </>
                   )}
-                  {intakeComplaint && grantedConsents.ai && (
-                    <button type="button" className={ui.btnGhost} onClick={() => runExtraction('intake')} disabled={extract.kind === 'running'}>
-                      Extract from intake text
+                  {recorder.canRetry && !recorder.isTranscribing && (
+                    <button type="button" className={ui.btnSecondary} onClick={() => recorder.retry()}>
+                      <RotateCcw className="h-4 w-4" aria-hidden />
+                      Retry transcription
                     </button>
                   )}
                 </div>
               </div>
-              {extract.kind === 'running' && <p className={ui.alertInfo}>Reading the transcript for stated symptoms…</p>}
-              {extract.kind === 'done' && (
-                <p className="text-xs text-muted" role="status">
-                  {extract.count
-                    ? `${extract.count} symptom${extract.count === 1 ? '' : 's'} found in the ${extract.source === 'intake' ? 'intake text' : 'transcript'}.`
-                    : `No symptoms were explicitly stated in the ${extract.source === 'intake' ? 'intake text' : 'transcript'}.`}
-                  {extract.dropped > 0 && ` ${extract.dropped} unsupported suggestion${extract.dropped === 1 ? ' was' : 's were'} discarded.`}
-                </p>
-              )}
-              {extract.kind === 'error' && (
-                <p className={ui.alertError} role="alert">
-                  {extract.message}
-                </p>
-              )}
-              {!transcript && <p className="text-xs text-muted">No transcript — select the history manually below.</p>}
-              {transcript && !grantedConsents.ai && <p className="text-xs text-muted">AI processing was not consented — select the history manually.</p>}
-            </div>
-            <HistoryReview
-              key={`${region}:${historyVersion}`}
-              schema={schema}
-              detected={detected}
-              onConfirm={setVerified}
-              onChange={setVerified}
-              hideConfirmButton
-            />
-          </section>
-        )}
-
-        {step.key === 'followup' && consultationId && (
-          grantedConsents.ai ? (
-            <FollowUpPanel consultationId={consultationId} region={region} verified={verifiedForApi} onItemsChange={setFollowUps} />
-          ) : (
-            <p className={cn(ui.alertWarn, 'max-w-3xl')}>
-              AI processing was not consented, so no follow-up questions are generated. Continue with your own questions.
-            </p>
-          )
-        )}
-
-        {step.key === 'clinical' && (
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section className={ui.panel} aria-labelledby="dx-title">
-              <h2 id="dx-title" className={cn(ui.panelTitle, 'mb-4')}>
-                Diagnosis *
-              </h2>
-              <DiagnosisPicker region={region} symptomIds={symptomIds} value={diagnosis} onChange={setDiagnosis} />
-            </section>
-            <section className={ui.panel} aria-labelledby="exam-title">
-              <h2 id="exam-title" className={cn(ui.panelTitle, 'mb-4')}>
-                Examination
-              </h2>
-              <textarea
-                aria-labelledby="exam-title"
-                className={cn(ui.textarea, 'min-h-[180px]')}
-                value={examination}
-                placeholder="Otoscopy / anterior rhinoscopy / oral cavity & oropharynx / neck findings…"
-                onChange={(e) => setExamination(e.target.value)}
-              />
-            </section>
-            <section className={cn(ui.panel, 'lg:col-span-2')} aria-labelledby="rx-title">
-              <div className={ui.panelHeader}>
-                <h2 id="rx-title" className={ui.panelTitle}>
-                  Prescription
-                </h2>
-                <span className="text-xs text-muted">Doses are entered or confirmed by you — nothing is pre-filled.</span>
-              </div>
-              {patientId && <PrescriptionEditor patientId={patientId} items={prescriptions} onChange={setPrescriptions} />}
-            </section>
-          </div>
-        )}
-
-        {step.key === 'note' && (
-          <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
-            <section className={cn(ui.panel, 'space-y-3')} aria-labelledby="note-title">
-              <div className={ui.panelHeader}>
-                <div>
-                  <h2 id="note-title" className={ui.panelTitle}>
-                    Clinical note
-                  </h2>
-                  <p className="mt-1 text-xs text-muted">Draft for your review — edit freely before signing.</p>
+              {recorder.fallbackNote && <p className={cn(ui.alertWarn, 'mt-4')}>{recorder.fallbackNote}</p>}
+              {transcript && !recorder.isRecording && (
+                <div className="mt-4">
+                  <p className={ui.label}>Transcript</p>
+                  <div className={cn(ui.inset, 'max-h-72 overflow-y-auto p-4 text-xs')}>
+                    <TranscriptView transcript={transcript} />
+                  </div>
                 </div>
-                <button type="button" className={ui.btnGhost} onClick={() => setNote(composeNote())}>
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-                  Rebuild from entries
+              )}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                <p className="text-xs text-muted">Not recording this visit? Write the report directly.</p>
+                <button type="button" className={ui.btnSecondary} onClick={() => setStep('report')} disabled={recorder.isRecording || recorder.isTranscribing}>
+                  {transcript ? 'Open report' : 'Continue without recording'}
+                  <ArrowRight className="h-4 w-4" aria-hidden />
                 </button>
               </div>
-              <textarea
-                aria-labelledby="note-title"
-                className={cn(ui.textarea, 'note-display min-h-[420px]')}
-                value={note}
-                onChange={(e) => {
-                  setNote(e.target.value)
-                  setReviewed(false)
-                }}
-              />
-              <label
-                className={cn(
-                  'flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-sm transition',
-                  reviewed ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-line-strong bg-white text-ink-soft hover:border-emerald-200',
-                )}
-              >
-                <input type="checkbox" className="mt-0.5 h-4 w-4 rounded accent-emerald-600" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
-                I have reviewed this note, diagnosis and prescription and confirm they are accurate. Signing locks the record.
-              </label>
             </section>
-            <aside className="space-y-3">
-              {summary.kind === 'loading' && <div className="skeleton h-48 rounded-2xl" aria-label="Generating summary" />}
-              {summary.kind === 'error' && <p className={ui.alertWarn}>{summary.message}</p>}
-              {summary.kind === 'done' && (
-                <VisitSummaryCard visitReport={summary.visitReport} professionalBrief={summary.professionalBrief} provider={summary.provider} />
-              )}
-              {patientForm.email && (
-                <a
-                  href={`mailto:${patientForm.email}?subject=${encodeURIComponent('Your consultation note')}&body=${encodeURIComponent(note)}`}
-                  className={cn(ui.btnSecondary, 'w-full')}
-                >
-                  <Mail className="h-4 w-4" aria-hidden />
-                  Email note to patient
-                </a>
-              )}
+            <aside>
+              <section className={ui.panel}>
+                <h2 className={cn(ui.panelTitle, 'mb-3')}>Photos &amp; videos</h2>
+                <ClinicalMediaPanel patientId={patient.id} consultationId={consultationId} initialMedia={mediaItems} onItemsChange={setMediaItems} />
+              </section>
             </aside>
           </div>
         )}
 
-        {consultationId && patientId && (
-          <section className={cn(ui.panel, !showMedia && 'hidden')} aria-labelledby="media-title">
-            <h2 id="media-title" className={cn(ui.panelTitle, 'mb-3')}>
-              Clinical photos &amp; videos
-            </h2>
-            <ClinicalMediaPanel patientId={patientId} consultationId={consultationId} initialMedia={intakeMedia} />
-          </section>
+        {step === 'report' && patient && consultationId && (
+          <ConsultationReport
+            consultationId={consultationId}
+            patientId={patient.id}
+            initialStatus={status}
+            initialReport={
+              consultation?.report
+                ? parseReport(consultation.report)
+                : reportFromIntake({ complaint: complaints.join('; '), medications: patient.reported_medications })
+            }
+            transcript={transcript}
+            aiConsent={hasAiConsent}
+            admin={{
+              patientName: patient.full_name,
+              ageLabel: patient.age_label,
+              gender: patient.gender,
+              patientId: patient.patient_number !== null ? `#${patient.patient_number}` : null,
+              phone: patient.phone,
+              allergies: patient.known_allergies,
+              encounterLabel: encounterLabel(encounterAt),
+              department: `${clinicName} · OPD`,
+              consultant: doctorLabel(doctor.name),
+            }}
+            doctor={{ userId: doctor.userId, registrationNumber: doctor.registrationNumber }}
+            media={mediaItems}
+          />
         )}
 
-        <div className="sticky bottom-0 -mx-4 flex items-center justify-between border-t border-line bg-white/85 px-4 py-3 backdrop-blur-xl lg:-mx-8 lg:px-8">
-          <button
-            type="button"
-            className={ui.btnSecondary}
-            disabled={stepIndex === 0 || saving || recorder.isRecording}
-            onClick={() => {
-              setError(null)
-              setStepIndex((i) => Math.max(0, i - 1))
-            }}
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden />
-            Back
-          </button>
-          <p className="hidden text-xs text-muted sm:block">
-            {step.label} · {stepIndex + 1} / {STEPS.length}
-          </p>
-          {step.key !== 'note' ? (
-            <button type="button" className={ui.btnPrimary} onClick={goNext} disabled={saving}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              {saving ? 'Saving…' : 'Continue'}
-              {!saving && <ArrowRight className="h-4 w-4" aria-hidden />}
+        {step === 'patient' && patient && (
+          <div className="sticky bottom-0 -mx-4 flex items-center justify-end border-t border-line bg-white/85 px-4 py-3 backdrop-blur-xl lg:-mx-8 lg:px-8">
+            <button type="button" className={ui.btnPrimary} onClick={continueWithPatient} disabled={busy}>
+              {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+              {consultationId ? 'Continue' : 'Start consultation'}
+              {!busy && <ArrowRight className="h-4 w-4" aria-hidden />}
             </button>
-          ) : (
-            <button type="button" className="btn-success" onClick={finish} disabled={saving || !reviewed}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PenLine className="h-4 w-4" aria-hidden />}
-              {saving ? 'Signing…' : 'Sign & finalize'}
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
+      <TermsDialog open={termsOpen} onClose={() => setTermsOpen(false)} clinicName={clinicName} />
     </div>
   )
 }

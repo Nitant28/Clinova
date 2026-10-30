@@ -1,18 +1,17 @@
 import type { ReactNode } from 'react'
 import { DashboardView } from '@/app/(doctor)/dashboard/DashboardView'
 import { PatientsView } from '@/app/(doctor)/patients/PatientsView'
-import { PatientChartView } from '@/app/(doctor)/patients/[id]/PatientChartView'
 import { ConsultationsView } from '@/app/(doctor)/consultations/ConsultationsView'
-import { RecordsView } from '@/app/(doctor)/clinical-records/RecordsView'
-import { ReportsView } from '@/app/(doctor)/reports/ReportsView'
-import { MediaView } from '@/app/(doctor)/media/MediaView'
+import { AnalyticsView } from '@/app/(doctor)/analytics/AnalyticsView'
 import { IntakeLinksView } from '@/app/(doctor)/intake-links/IntakeLinksView'
 import { SettingsView } from '@/app/(doctor)/settings/SettingsView'
 import PrivacyPage from '@/app/(doctor)/privacy/page'
 import DoctorLoading from '@/app/(doctor)/loading'
 import NewPatientForm from '@/features/patients/components/NewPatientForm'
 import ConsultationWizard from '@/features/encounters/components/ConsultationWizard'
-import ConsultationWorkspace from '@/features/encounters/components/ConsultationWorkspace'
+import { ReportView } from '@/features/report/components/ReportView'
+import type { SopDocumentMeta } from '@/features/report/components/SopReportDocument'
+import type { SopReport } from '@/features/report/sop'
 import { emptyTranscriptDocument, serializeTranscriptDocument } from '@/lib/transcript/document'
 import LoginPage from '@/app/(auth)/login/page'
 import ForgotPasswordPage from '@/app/(auth)/forgot-password/page'
@@ -27,6 +26,7 @@ import { ErrorPreview } from './ClientPreviews'
 import { ADMIN_PREVIEWS } from './admin-previews'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { formatDob, formatPatientAge } from '@/lib/clinical/age'
+import { buildOpdReport, opdWindow, type OpdConsultationRow } from '@/features/analytics/opd-analytics'
 import { DIAGNOSES, NOW_ISO, PATIENTS, daysAgo, minutesAgo } from './fixtures'
 
 export type PreviewEntry = {
@@ -57,40 +57,99 @@ const TRANSCRIPT = serializeTranscriptDocument(
   }),
 )
 
-const WORKSPACE_PATIENT = {
+const WIZARD_PATIENT = {
   id: 'p-1',
   full_name: 'Asha Verma',
-  patient_number: 101,
+  age_label: age('1988-02-14'),
+  dob_label: formatDob('1988-02-14'),
   date_of_birth: '1988-02-14',
   gender: 'female',
   phone: '+91 98200 11223',
-  emergency_contact: 'Rahul Verma · +91 98200 44556',
-  chief_complaint: 'Left ear pain for three days with discharge since last night',
-  prior_treatment: 'Paracetamol at home',
-  reported_medications: 'None',
+  email: 'asha.verma@example.test',
+  patient_number: 101,
+  queue_token: 'A-101',
+  chief_complaint: 'Ear pain; Ear discharge; Fever',
+  reported_medications: 'Paracetamol 650 mg as needed',
   known_allergies: 'Penicillin (rash)',
 }
 
-function workspaceConsultation(signed: boolean) {
-  return {
-    id: signed ? 'c-1' : 'c-2',
-    clinic_id: 'clinic',
-    patient_id: 'p-1',
-    status: (signed ? 'COMPLETED' : 'CLINICAL_ENTRY') as 'COMPLETED' | 'CLINICAL_ENTRY',
-    region: 'ear' as const,
-    chief_complaint: 'Left ear pain',
-    examination_text: 'Left TM bulging and congested, no perforation. Right ear normal.',
-    diagnosis_code: 'H6690',
-    diagnosis_name: 'Acute otitis media',
-    diagnosis_source: 'catalogue',
-    diagnosis_status: 'working' as const,
-    current_medications: JSON.stringify(PRESCRIPTIONS),
-    clinical_notes:
-      'Left ear pain x3 days with discharge since last night, low-grade fever. O/E left TM bulging, congested.\nPlan: oral antibiotic, ear drops, review in 5 days or earlier if worse.',
-    transcript_text: signed ? null : TRANSCRIPT,
-    consultation_date: minutesAgo(35),
-    finalized_at: signed ? minutesAgo(5) : null,
+const SAMPLE_REPORT: SopReport = {
+  version: 1,
+  chief_complaints: [
+    { text: 'Left ear pain for 3 days', source: 'transcript', evidence: 'Teen din se' },
+    { text: 'Discharge from the left ear since last night', source: 'transcript', evidence: 'Kal raat se left ear se paani bhi aa raha hai' },
+    { text: 'Fever', source: 'intake', evidence: null },
+  ],
+  past_history: [],
+  examination: [{ text: 'Ear: tympanic membrane bulging', source: 'doctor', evidence: null }],
+  diagnoses: [{ name: 'Acute suppurative otitis media, left ear', code: 'H66002', status: 'provisional', source: 'doctor', evidence: null }],
+  investigations: [],
+  procedures: [{ text: 'Aural toilet / suction clearance', source: 'doctor', evidence: null }],
+  current_medications: [{ text: 'Paracetamol 650 mg as needed', status: 'continue', source: 'intake', evidence: null }],
+  prescriptions: PRESCRIPTIONS,
+  no_medication: false,
+  advice: [{ text: 'Keep the ear dry; no water entry', source: 'doctor', evidence: null }],
+  follow_up: { text: 'Review after 5 days', source: 'doctor', evidence: null },
+  red_flags: [{ text: 'Seek care urgently for severe ear pain or swelling behind the ear', source: 'doctor', evidence: null }],
+  draft: { status: 'ai', model: 'preview', at: NOW_ISO },
+}
+
+const SIGNED_META: SopDocumentMeta = {
+  clinicName: 'Sunrise ENT Clinic',
+  department: 'Sunrise ENT Clinic · OPD',
+  doctorName: 'Meera Kapoor',
+  registrationNumber: 'MMC 2014/05/1234',
+  signed: true,
+  signedAt: minutesAgo(5),
+  encounterAt: minutesAgo(35),
+  queueToken: 'A-101',
+  patient: { name: 'Asha Verma', ageLabel: age('1988-02-14'), gender: 'female', patientId: '#101', phone: '+91 98200 11223', allergies: 'Penicillin (rash)' },
+}
+
+const WIZARD_DOCTOR = { userId: 'u', name: 'Meera Kapoor', registrationNumber: 'MMC 2014/05/1234' }
+
+const OPD_CASES = [
+  { dx: DIAGNOSES[0], complaint: 'Ear pain; Ear discharge' },
+  { dx: DIAGNOSES[1], complaint: 'Blocked nose; Headache' },
+  { dx: DIAGNOSES[2], complaint: 'Sore throat; Pain while swallowing' },
+  { dx: { name: 'Allergic rhinitis, unspecified', code: 'J304' }, complaint: 'Sneezing; Blocked nose' },
+  { dx: { name: 'Impacted cerumen', code: 'H612' }, complaint: 'Blocked ear; Reduced hearing' },
+  { dx: DIAGNOSES[4], complaint: 'Reduced hearing; Ringing in ears' },
+  { dx: DIAGNOSES[3], complaint: 'Hoarse voice' },
+]
+
+/** Two weeks of a fictional ENT OPD: morning and evening sessions (IST), closed on Sundays, seeded so it is stable. */
+function opdReportFixture() {
+  const now = new Date(NOW_ISO)
+  let seed = 11
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const sessions = [570, 630, 690, 750, 1050, 1110, 1170] // minutes after IST midnight: 9:30 AM – 8:30 PM
+  const registered = new Map<string, string>()
+  const rows: OpdConsultationRow[] = []
+  for (let dayStart = Date.parse(opdWindow('week', now).previousStart); dayStart < now.getTime(); dayStart += 86_400_000) {
+    const weekday = new Date(dayStart + 330 * 60_000).getUTCDay()
+    if (weekday === 0) continue
+    const visits = 6 + Math.round(rand() * 6) + (weekday === 1 || weekday === 6 ? 4 : 0)
+    for (let v = 0; v < visits; v++) {
+      const at = dayStart + (sessions[Math.floor(rand() * sessions.length)] + Math.floor(rand() * 60)) * 60_000
+      if (at > now.getTime()) continue
+      const patientId = `p-${Math.floor(rand() * 300)}`
+      // A patient's first visit decides whether they were newly registered for it.
+      if (!registered.has(patientId)) registered.set(patientId, new Date(rand() < 0.35 ? at - 15 * 60_000 : at - 400 * 86_400_000).toISOString())
+      const c = OPD_CASES[Math.floor(rand() ** 1.5 * OPD_CASES.length)]
+      const coded = rand() < 0.9
+      rows.push({
+        patient_id: patientId,
+        status: (now.getTime() - at < 4 * 3_600_000 && rand() < 0.6) || rand() < 0.03 ? 'CLINICAL_ENTRY' : 'COMPLETED',
+        consultation_date: new Date(at).toISOString(),
+        diagnosis_name: coded ? c.dx.name : null,
+        diagnosis_code: coded ? c.dx.code : null,
+        chief_complaint: c.complaint,
+        patients: { created_at: registered.get(patientId), erased_at: null },
+      })
+    }
   }
+  return buildOpdReport({ period: 'week', rows, now })
 }
 
 export const PREVIEWS: PreviewEntry[] = [
@@ -144,6 +203,14 @@ export const PREVIEWS: PreviewEntry[] = [
     render: () => <DashboardView doctorName="Meera Kapoor" clinicName="Sunrise ENT Clinic" now={NOW_ISO} error={null} stats={{ totalPatients: 0, today: 0, week: 0, pending: 0 }} queue={[]} recent={[]} />,
   },
   {
+    name: 'analytics',
+    title: 'OPD analytics',
+    group: 'Doctor',
+    shell: 'doctor',
+    activePath: '/dashboard',
+    render: () => <AnalyticsView period="week" clinicName="Sunrise ENT Clinic" limited={false} error={null} report={opdReportFixture()} />,
+  },
+  {
     name: 'patients',
     title: 'Patients list',
     group: 'Doctor',
@@ -171,43 +238,23 @@ export const PREVIEWS: PreviewEntry[] = [
   },
   {
     name: 'patient-chart',
-    title: 'Patient chart',
+    title: 'Patient — complete report',
     group: 'Doctor',
     shell: 'doctor',
     activePath: '/patients',
     render: () => (
-      <PatientChartView
-        patient={{
-          id: 'p-1',
-          full_name: 'Asha Verma',
-          patient_number: 101,
-          age_label: age('1988-02-14'),
-          dob_label: formatDob('1988-02-14'),
-          gender: 'female',
-          phone: '+91 98200 11223',
-          email: 'asha.verma@example.test',
-          preferred_language: 'hi',
-          address: null,
-          emergency_contact: 'Rahul Verma (husband) · +91 98200 44556',
-          chief_complaint: 'Left ear pain for three days with discharge since last night',
-          symptoms_description: 'Pain worse at night; slight blocked feeling.',
-          symptom_duration: '3 days ago',
-          symptom_severity: 'Moderate',
-          known_allergies: 'Penicillin (rash)',
-          reported_medications: 'Paracetamol 650 mg as needed',
-          prior_treatment: 'Warm compress',
-          created_at: daysAgo(30),
-        }}
-        consultations={[
-          { id: 'c-1', consultation_date: daysAgo(0.1), chief_complaint: 'Left ear pain', diagnosis_name: 'Acute otitis media', diagnosis_code: 'H6690', status: 'COMPLETED', medications: ['Augmentin 625 Duo Tablet 1 tablet', 'Ciplox Ear Drops 3 drops'] },
-          { id: 'c-2', consultation_date: daysAgo(30), chief_complaint: 'Blocked nose', diagnosis_name: null, diagnosis_code: null, status: 'CLINICAL_ENTRY', medications: [] },
-        ]}
-        consents={[
-          { id: 'cs-1', consent_type: 'PATIENT_DATA_COLLECTION', status: 'active', granted_at: daysAgo(30), method: 'patient_portal_link' },
-          { id: 'cs-2', consent_type: 'CONSULTATION_RECORDING', status: 'active', granted_at: daysAgo(0.1), method: 'doctor_mediated' },
-          { id: 'cs-3', consent_type: 'AI_PROCESSING', status: 'withdrawn', granted_at: daysAgo(20), method: 'doctor_mediated' },
-        ]}
+      <ReportView
+        report={SAMPLE_REPORT}
+        meta={SIGNED_META}
+        reportText="OPD CONSULTATION REPORT"
+        patient={{ id: 'p-1', phone: '+91 98200 11223', email: 'asha.verma@example.test' }}
         media={[]}
+        visits={[
+          { id: 'c-1', date: minutesAgo(35), diagnosis: 'Acute suppurative otitis media, left ear', signed: true, current: true },
+          { id: 'c-9', date: daysAgo(120), diagnosis: 'Otitis externa', signed: true, current: false },
+        ]}
+        backHref="/patients"
+        backLabel="All patients"
       />
     ),
   },
@@ -251,79 +298,6 @@ export const PREVIEWS: PreviewEntry[] = [
     ),
   },
   {
-    name: 'records',
-    title: 'Clinical records',
-    group: 'Doctor',
-    shell: 'doctor',
-    activePath: '/clinical-records',
-    render: () => (
-      <RecordsView
-        q=""
-        error={null}
-        limited={false}
-        records={PATIENTS.slice(0, 4).map((p, i) => ({
-          id: `c-${i}`,
-          consultation_date: daysAgo(i * 2),
-          finalized_at: daysAgo(i * 2 - 0.01),
-          diagnosis_name: DIAGNOSES[i].name,
-          diagnosis_code: DIAGNOSES[i].code,
-          diagnosis_status: i % 2 ? 'working' : 'confirmed',
-          note_excerpt: 'Ear pain left for three days with scanty discharge since last night · No fever reported',
-          patient_name: p.name,
-          patient_meta: `${age(p.dob)} · ${p.gender === 'female' ? 'Female' : 'Male'}`,
-          patient_number: 101 + i,
-        }))}
-      />
-    ),
-  },
-  {
-    name: 'reports',
-    title: 'Reports',
-    group: 'Doctor',
-    shell: 'doctor',
-    activePath: '/reports',
-    render: () => (
-      <ReportsView
-        q=""
-        error={null}
-        selectedId="c-0"
-        items={PATIENTS.slice(0, 4).map((p, i) => ({ id: `c-${i}`, patient_name: p.name, patient_number: 101 + i, diagnosis_name: DIAGNOSES[i].name, chief_complaint: p.complaint, consultation_date: daysAgo(i * 2) }))}
-        report={{
-          clinicName: 'Sunrise ENT Clinic',
-          doctorName: 'Meera Kapoor',
-          signed: true,
-          signedAt: daysAgo(0.05),
-          consultationDate: daysAgo(0.1),
-          queueToken: 'A-101',
-          patient: { name: 'Asha Verma', ageLabel: age('1988-02-14'), dobLabel: formatDob('1988-02-14'), gender: 'female', phone: '+91 98200 11223', allergies: 'Penicillin (rash)' },
-          complaint: 'Left ear pain for three days with discharge since last night',
-          examination: 'Left TM bulging and congested. Right ear normal. No mastoid tenderness.',
-          diagnosis: { name: 'Acute otitis media', code: 'H6690', status: 'confirmed' },
-          prescriptions: PRESCRIPTIONS,
-          note: 'ENT CONSULTATION NOTE\nClinician: Dr. Meera Kapoor\n\nHISTORY\n1. Ear Pain — Left Ear, <1 week\n2. Ear Discharge — Scanty\n\nFOLLOW-UP HISTORY (doctor-recorded)\n- Has there been any fever? No fever.\n\nPLAN\nReview in 5 days.',
-        }}
-      />
-    ),
-  },
-  {
-    name: 'media',
-    title: 'Media vault',
-    group: 'Doctor',
-    shell: 'doctor',
-    activePath: '/media',
-    render: () => (
-      <MediaView
-        tab="all"
-        error={null}
-        limited={false}
-        rows={PATIENTS.flatMap((p, i) => [
-          { id: `m-${i}-a`, file_name: `otoscopy-left-${i + 1}.jpg`, mime_type: 'video/mp4', file_size: 4_200_000, source: 'doctor', created_at: daysAgo(i), patient_id: p.id, patient_name: p.name, patient_number: 101 + i },
-          { id: `m-${i}-b`, file_name: `previous-prescription-${i + 1}.pdf`, mime_type: 'application/pdf', file_size: 320_000, source: 'patient_intake', created_at: daysAgo(i + 1), patient_id: p.id, patient_name: p.name, patient_number: 101 + i },
-        ])}
-      />
-    ),
-  },
-  {
     name: 'intake-links',
     title: 'Intake links',
     group: 'Doctor',
@@ -361,71 +335,76 @@ export const PREVIEWS: PreviewEntry[] = [
   },
   {
     name: 'consultation-new',
-    title: 'New consultation — walk-in',
+    title: 'New consultation — find patient',
     group: 'Consultation',
     shell: 'doctor',
     activePath: '/consultations',
-    render: () => <ConsultationWizard doctorId="u" doctorName="Meera Kapoor" clinicId="clinic" />,
+    render: () => <ConsultationWizard doctor={WIZARD_DOCTOR} clinicName="Sunrise ENT Clinic" patient={null} media={[]} consentTypes={[]} />,
   },
   {
     name: 'consultation-new-intake',
-    title: 'New consultation — from intake',
+    title: 'New consultation — from check-in',
+    group: 'Consultation',
+    shell: 'doctor',
+    activePath: '/consultations',
+    render: () => <ConsultationWizard doctor={WIZARD_DOCTOR} clinicName="Sunrise ENT Clinic" patient={WIZARD_PATIENT} media={[]} consentTypes={[]} />,
+  },
+  {
+    name: 'consultation-record',
+    title: 'Consultation — record (walk-in)',
     group: 'Consultation',
     shell: 'doctor',
     activePath: '/consultations',
     render: () => (
       <ConsultationWizard
-        doctorId="u"
-        doctorName="Meera Kapoor"
-        clinicId="clinic"
-        prefillPatient={{
-          id: 'p-1',
-          full_name: 'Asha Verma',
-          date_of_birth: '1988-02-14',
-          gender: 'female',
-          phone: '+91 98200 11223',
-          chief_complaint: PATIENTS[0].complaint,
-          known_allergies: 'Penicillin (rash)',
+        doctor={WIZARD_DOCTOR}
+        clinicName="Sunrise ENT Clinic"
+        patient={WIZARD_PATIENT}
+        media={[]}
+        consentTypes={[]}
+        consultation={{ id: 'c-2', status: 'CREATED', transcript_text: null, report: null, consultation_date: minutesAgo(5) }}
+      />
+    ),
+  },
+  {
+    name: 'consultation-report',
+    title: 'Consultation — report',
+    group: 'Consultation',
+    shell: 'doctor',
+    activePath: '/consultations',
+    render: () => (
+      <ConsultationWizard
+        doctor={{ ...WIZARD_DOCTOR, registrationNumber: null }}
+        clinicName="Sunrise ENT Clinic"
+        patient={WIZARD_PATIENT}
+        media={[]}
+        consentTypes={['PATIENT_DATA_COLLECTION', 'CLINICAL_DOCUMENTATION', 'CONSULTATION_RECORDING']}
+        consultation={{
+          id: 'c-2',
+          status: 'CLINICAL_ENTRY',
+          transcript_text: TRANSCRIPT,
+          report: { ...SAMPLE_REPORT, follow_up: null, diagnoses: [] },
+          consultation_date: minutesAgo(35),
         }}
       />
     ),
   },
   {
-    name: 'consultation-workspace',
-    title: 'Consultation workspace — draft',
-    group: 'Consultation',
-    shell: 'doctor',
-    activePath: '/consultations',
-    render: () => (
-      <ConsultationWorkspace
-        consultation={workspaceConsultation(false)}
-        patient={WORKSPACE_PATIENT}
-        media={[]}
-        pastConsultations={[
-          { id: 'c-9', consultation_date: daysAgo(120), diagnosis_name: 'Otitis externa', diagnosis_code: 'H6090', status: 'COMPLETED' },
-          { id: 'c-8', consultation_date: daysAgo(400), diagnosis_name: 'Acute pharyngitis, unspecified', diagnosis_code: 'J029', status: 'COMPLETED' },
-        ]}
-        doctorName="Meera Kapoor"
-        clinicName="Sunrise ENT Clinic"
-        queueToken="A-101"
-      />
-    ),
-  },
-  {
     name: 'consultation-signed',
-    title: 'Consultation workspace — signed',
+    title: 'Consultation — signed report',
     group: 'Consultation',
     shell: 'doctor',
     activePath: '/consultations',
     render: () => (
-      <ConsultationWorkspace
-        consultation={workspaceConsultation(true)}
-        patient={WORKSPACE_PATIENT}
+      <ReportView
+        report={SAMPLE_REPORT}
+        meta={SIGNED_META}
+        reportText="OPD CONSULTATION REPORT"
+        patient={{ id: 'p-1', phone: '+91 98200 11223', email: 'asha.verma@example.test' }}
         media={[]}
-        pastConsultations={[]}
-        doctorName="Meera Kapoor"
-        clinicName="Sunrise ENT Clinic"
-        queueToken="A-101"
+        visits={[{ id: 'c-1', date: minutesAgo(35), diagnosis: 'Acute suppurative otitis media, left ear', signed: true, current: true }]}
+        backHref="/consultations"
+        backLabel="All consultations"
       />
     ),
   },

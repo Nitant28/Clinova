@@ -98,7 +98,7 @@ export function DashboardView({ doctorName, clinicName, stats, queue, recent, er
         <StatCard label="Waiting now" value={waiting} subtext={`${queue.length} registered today`} icon={<Clock className="h-[18px] w-[18px]" />} tone="amber" />
         <StatCard label="Consultations today" value={stats.today} subtext={`${stats.week} in the last 7 days`} icon={<CalendarDays className="h-[18px] w-[18px]" />} href="/consultations" />
         <StatCard label="Awaiting sign-off" value={stats.pending} subtext="Open consultations" icon={<ClipboardList className="h-[18px] w-[18px]" />} tone="violet" href="/consultations" />
-        <StatCard label="Patients" value={stats.totalPatients} subtext="Registered at this clinic" icon={<Users className="h-[18px] w-[18px]" />} tone="green" href="/patients" />
+        <StatCard label="Patients" value={stats.totalPatients} subtext="View your OPD analytics" icon={<Users className="h-[18px] w-[18px]" />} tone="green" href="/analytics" />
       </section>
 
       <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
@@ -197,7 +197,7 @@ export function DashboardView({ doctorName, clinicName, stats, queue, recent, er
                 { href: '/consultations/new', label: 'Start a consultation', hint: 'Record, transcribe and document', icon: Stethoscope },
                 { href: '/patients/new', label: 'Register a walk-in', hint: 'Add a patient with date of birth', icon: UserPlus },
                 { href: '/intake-links', label: 'Patient intake link', hint: 'QR code for self check-in', icon: Link2 },
-                { href: '/clinical-records', label: 'Signed records', hint: 'Finalized clinical notes', icon: FileText },
+                { href: '/consultations', label: 'Consultation reports', hint: 'Signed and in-progress reports', icon: FileText },
               ].map((a) => (
                 <Link
                   key={a.href}

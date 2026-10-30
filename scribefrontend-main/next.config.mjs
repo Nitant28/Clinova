@@ -11,7 +11,17 @@ const nextConfig = {
       '/api/medications/dose': ['./data/medications/dosing-rules.json'],
       '/api/reference/icd10/search': ['./data/icd/icd10cm_codes_2022-2.json'],
       '/api/icd10/search': ['./data/icd/icd10cm_codes_2022-2.json'],
+      '/api/patient/conditions': ['./data/icd/icd10cm_codes_2022-2.json'],
+      '/api/reference/conditions': ['./data/icd/icd10cm_codes_2022-2.json'],
     },
+  },
+  // Clinical records, the media vault and reports now live in each patient's report.
+  async redirects() {
+    return [
+      { source: '/clinical-records', destination: '/patients', permanent: false },
+      { source: '/media', destination: '/patients', permanent: false },
+      { source: '/reports', destination: '/patients', permanent: false },
+    ]
   },
 }
 

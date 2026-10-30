@@ -102,10 +102,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     return NextResponse.json({ error: 'This consultation is finalized.', code: 'locked' }, { status: 409 })
   }
 
+  // Region is optional (legacy consultations); questions are driven by the transcript and the presenting complaint.
   const region = isAnatomicalRegion(body.region) ? body.region : consultation.region ?? null
-  if (!region) {
-    return NextResponse.json({ error: 'Select the anatomical region first.', code: 'region_required' }, { status: 400 })
-  }
 
   const transcript = consultation.transcript_text ? analysisTextFromStoredTranscript(consultation.transcript_text).trim() : ''
   if (transcript.length < MIN_TRANSCRIPT_CHARS) {
@@ -125,7 +123,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const input: FollowUpInput = {
     region,
     transcript,
-    verifiedHistory: verifiedHistoryFrom(region, body.verified),
+    verifiedHistory: region ? verifiedHistoryFrom(region, body.verified) : [],
     intakeComplaint: guard.patient.chief_complaint,
     intakeDetails: {
       allergies: guard.patient.known_allergies ?? null,
@@ -179,7 +177,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const merged = mergeFollowUps(parseStoredFollowUps(base.follow_up), generation.questions)
     const { data, error } = await supabase
       .from('consultations')
-      .update({ follow_up: merged, follow_up_meta: meta, region })
+      .update({ follow_up: merged, follow_up_meta: meta, ...(region ? { region } : {}) })
       .eq('id', consultation.id)
       .eq('clinic_id', guard.clinicId)
       .eq('updated_at', base.updated_at)

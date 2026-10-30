@@ -6,7 +6,30 @@
 import { FakeDb } from '../helpers/fake-supabase'
 
 const db = new FakeDb()
-const ctx = { userId: 'doc-a', clinicId: 'clinic-a', role: 'doctor' }
+const ctx = { userId: 'doc-a', clinicId: 'clinic-a', role: 'doctor', userName: 'Meera Kapoor', clinicName: 'Kapoor ENT' }
+
+/** A report with every required SOP section filled. */
+function completeReport(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    chief_complaints: [{ text: 'Left ear pain for 3 days', source: 'transcript', evidence: 'kaan mein dard teen din se' }],
+    past_history: [],
+    examination: [{ text: 'Ear: tympanic membrane bulging', source: 'doctor' }],
+    diagnoses: [{ name: 'Acute suppurative otitis media, left ear', code: 'H66002', status: 'final', source: 'doctor' }],
+    investigations: [],
+    procedures: [],
+    current_medications: [{ text: 'Paracetamol 500 mg', status: 'stopped', source: 'intake' }],
+    prescriptions: [
+      { id: 'rx1', name: 'Amoxicillin 500', composition: null, manufacturer: null, catalogue: 'free_text', dose: '500 mg', route: 'Oral', frequency: 'TDS', duration: '5 days', instructions: '', dose_source: 'clinician' },
+    ],
+    no_medication: false,
+    advice: [{ text: 'Keep the ear dry; no water entry', source: 'doctor' }],
+    follow_up: { text: 'Review after 5 days', source: 'doctor' },
+    red_flags: [],
+    draft: { status: 'ai' },
+    ...overrides,
+  }
+}
 let staleStatus: string | null = null
 
 jest.mock('@/lib/db/supabase/server', () => ({ createClient: jest.fn(async () => db.client()) }))
@@ -39,9 +62,13 @@ beforeEach(() => {
         diagnosis_code: 'H6690',
         note_text: 'Draft note',
         transcript_text: '{"format":"medikiosk_transcript_v1"}',
+        consultation_date: '2026-10-27T05:30:00.000Z',
+        report: completeReport(),
         updated_at: 't0',
       },
     ],
+    profiles: [{ id: 'doc-a', full_name: 'Meera Kapoor', registration_number: 'MMC 2014/05/1234' }],
+    patients: [{ id: 'p1', clinic_id: 'clinic-a', full_name: 'Tanmay Rao', age: 34, gender: 'male', patient_number: 101 }],
     audit_logs: [],
   }
 })
@@ -68,16 +95,95 @@ describe('consultation finalization', () => {
 
   it('locks a finalized record against edits', async () => {
     await patch({ status: 'COMPLETED' })
+    const signedNote = db.table('consultations')[0].note_text
     const res = await patch({ note_text: 'tampered' })
     expect(res.status).toBe(409)
     expect((await res.json()).code).toBe('locked')
-    expect(db.table('consultations')[0].note_text).toBe('Draft note')
+    expect((await patch({ report: completeReport({ diagnoses: [] }) })).status).toBe(409)
+    expect(db.table('consultations')[0].note_text).toBe(signedNote)
   })
 
-  it('requires a diagnosis and a note before signing', async () => {
-    expect((await patch({ status: 'COMPLETED', diagnosis_name: '' })).status).toBe(422)
-    expect((await patch({ status: 'COMPLETED', note_text: '', clinical_notes: '' })).status).toBe(422)
+  it('signs only when every required SOP section is filled', async () => {
+    const missing = async (report: Record<string, unknown>) => {
+      const res = await patch({ status: 'COMPLETED', report })
+      expect(res.status).toBe(422)
+      const json = await res.json()
+      expect(json.code).toBe('report_incomplete')
+      return json.missing as string[]
+    }
+    expect(await missing(completeReport({ chief_complaints: [] }))).toEqual(['chief_complaints'])
+    expect(await missing(completeReport({ diagnoses: [] }))).toEqual(['diagnoses'])
+    expect(await missing(completeReport({ follow_up: null }))).toEqual(['follow_up'])
+    expect(await missing(completeReport({ prescriptions: [] }))).toEqual(['prescriptions'])
+    // A prescription row needs at least dose and frequency from the doctor.
+    const [rx] = completeReport().prescriptions as Array<Record<string, unknown>>
+    expect(await missing(completeReport({ prescriptions: [{ ...rx, frequency: '' }] }))).toEqual(['prescriptions'])
     expect(db.table('consultations')[0].status).toBe('CLINICAL_ENTRY')
+  })
+
+  it('accepts "no medicines prescribed" in place of a prescription', async () => {
+    const res = await patch({ status: 'COMPLETED', report: completeReport({ prescriptions: [], no_medication: true }) })
+    expect(res.status).toBe(200)
+    expect(db.table('consultations')[0].note_text).toContain('No medicines prescribed')
+  })
+
+  it("requires the doctor's registration number to sign", async () => {
+    db.table('profiles')[0].registration_number = null
+    const res = await patch({ status: 'COMPLETED' })
+    expect(res.status).toBe(422)
+    expect((await res.json()).missing).toEqual(['signature'])
+  })
+
+  it('refuses to sign a consultation without a report', async () => {
+    db.table('consultations')[0].report = null
+    const res = await patch({ status: 'COMPLETED' })
+    expect(res.status).toBe(422)
+    expect((await res.json()).code).toBe('report_incomplete')
+  })
+
+  it('writes the signed SOP report text and keeps summary columns in sync', async () => {
+    const res = await patch({ status: 'COMPLETED' })
+    expect(res.status).toBe(200)
+    const row = db.table('consultations')[0]
+    const note = String(row.note_text)
+    for (const heading of ['CHIEF COMPLAINT', 'DIAGNOSIS', 'CURRENT MEDICATIONS (RECONCILED)', 'PRESCRIPTION', 'FOLLOW-UP']) expect(note).toContain(heading)
+    expect(note).toContain('ICD-10 H66.002')
+    expect(note).toContain('Paracetamol 500 mg — STOPPED')
+    expect(note).toContain('Reg. No. MMC 2014/05/1234')
+    expect(note).toContain('ID #101')
+    expect(row).toMatchObject({
+      diagnosis_name: 'Acute suppurative otitis media, left ear',
+      diagnosis_code: 'H66002',
+      diagnosis_status: 'confirmed',
+      chief_complaint: 'Left ear pain for 3 days',
+      final_conclusion: 'Acute suppurative otitis media, left ear',
+    })
+    expect(JSON.parse(String(row.current_medications))[0]).toMatchObject({ name: 'Amoxicillin 500', dose: '500 mg' })
+  })
+
+  it('stamps who signed into the report, and ignores a signature sent by the client', async () => {
+    const forged = { doctor_name: 'Someone Else', registration_number: 'FAKE-1' }
+    expect((await patch({ report: completeReport({ signature: forged }) })).status).toBe(200)
+    expect((db.table('consultations')[0].report as { signature: unknown }).signature).toBeNull()
+    expect((await patch({ status: 'COMPLETED', report: completeReport({ signature: forged }) })).status).toBe(200)
+    expect((db.table('consultations')[0].report as { signature: unknown }).signature).toEqual({
+      doctor_name: 'Meera Kapoor',
+      registration_number: 'MMC 2014/05/1234',
+    })
+  })
+
+  it('saves a draft report and derives the summary columns from it', async () => {
+    const res = await patch({ report: completeReport({ diagnoses: [{ name: 'Otitis externa', code: null, status: 'provisional', source: 'transcript' }] }) })
+    expect(res.status).toBe(200)
+    const row = db.table('consultations')[0]
+    expect(row).toMatchObject({ diagnosis_name: 'Otitis externa', diagnosis_code: null, diagnosis_status: 'working', status: 'CLINICAL_ENTRY' })
+    expect(row.note_text).toBe('Draft note')
+  })
+
+  it('rejects a malformed or oversized report', async () => {
+    expect((await patch({ report: 'not an object' })).status).toBe(400)
+    expect((await patch({ report: [] })).status).toBe(400)
+    expect((await patch({ report: completeReport({ advice: [{ text: 'x'.repeat(250_000) }] }) })).status).toBe(400)
   })
 
   it('rejects invalid state transitions', async () => {

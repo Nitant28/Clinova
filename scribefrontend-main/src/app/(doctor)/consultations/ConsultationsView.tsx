@@ -98,7 +98,7 @@ export function ConsultationsView({ rows, filter, page, pageSize, total, error }
           <EmptyState
             icon={<Stethoscope className="h-5 w-5" />}
             title={filter === 'all' ? 'No consultations yet' : 'Nothing in this view'}
-            description={filter === 'all' ? 'Start a consultation from the queue or a patient chart.' : 'Try another status filter.'}
+            description={filter === 'all' ? 'Start a consultation from the queue or a patient’s report.' : 'Try another status filter.'}
             action={
               filter === 'all' ? (
                 <Link href="/consultations/new" className="btn-primary btn-sm">

@@ -12,6 +12,40 @@ function text(value: unknown, max = 2000): string | null {
   return trimmed ? trimmed.slice(0, max) : null
 }
 
+/** Escape LIKE wildcards so a search for "50%" is literal. */
+function likePattern(q: string) {
+  return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+}
+
+/**
+ * GET /api/patients?q=tan — name autocomplete for the new-consultation screen (clinic-scoped, max 8).
+ * Returns only what the picker shows; the full intake is loaded once a patient is chosen.
+ */
+export async function GET(req: Request) {
+  try {
+    const ctx = await getAuthorizedClinicContext()
+    const q = (new URL(req.url).searchParams.get('q') ?? '').trim().slice(0, 80)
+    if (q.length < 2) return NextResponse.json({ patients: [] })
+    const supabase = await createClient()
+    const { data, error } = await supabase
+      .from('patients')
+      .select('id, full_name, age, date_of_birth, gender, phone, patient_number, chief_complaint, created_at')
+      .eq('clinic_id', ctx.clinicId)
+      .is('erased_at', null)
+      .ilike('full_name', likePattern(q))
+      .order('created_at', { ascending: false })
+      .limit(8)
+    if (error) return NextResponse.json({ error: 'Patient search is unavailable' }, { status: 500 })
+    return NextResponse.json(
+      { patients: data ?? [] },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    )
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unauthorized'
+    return NextResponse.json({ error: message.startsWith('Forbidden') ? message : 'Unauthorized' }, { status: message.startsWith('Forbidden') ? 403 : 401 })
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const ctx = await getAuthorizedClinicContext()

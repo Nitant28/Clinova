@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/db/supabase/service'
-import { PatientIntakeLink, Clinic, Patient, Consent } from '@/types/database'
+import type { PatientIntakeLink, Clinic, Patient, Consent, ConsentPurpose, ConsentType } from '@/types/database'
 import { validateDateOfBirth } from '@/lib/clinical/age'
 import { isLocale } from '@/lib/i18n/locales'
 import { insertPatientWithNumber } from '@/lib/db/patient-number'
@@ -112,11 +112,13 @@ export function parseIntakePayload(body: unknown, now = new Date()): PatientInta
   const dob = validateDateOfBirth(b.dateOfBirth, now)
   if (dob.ok === false) throw new IntakeError(dob.error, 400)
 
-  const chiefComplaint = optionalText(b.chiefComplaint, 'Reason for visit')
-  if (!chiefComplaint) throw new IntakeError('Please describe what brings you to the clinic', 400)
+  // The form sends the "I am suffering from" selections joined with '; '.
+  const chiefComplaint = optionalText(b.chiefComplaint, 'I am suffering from')
+  if (!chiefComplaint) throw new IntakeError('Please tell us at least one problem you are suffering from', 400)
 
+  // Set only by the form's "Agree & submit" button, which accepts the Terms & Conditions.
   if (b.dataCollectionConsentGranted !== true) {
-    throw new IntakeError('Patient data collection consent is required to complete registration', 400)
+    throw new IntakeError('Consent to the Terms & Conditions is required to complete check-in', 400)
   }
 
   const gender = b.gender === undefined || b.gender === '' ? undefined : b.gender
@@ -163,11 +165,26 @@ export function parseIntakePayload(body: unknown, now = new Date()): PatientInta
 /** Same person re-submitting (double tap, refresh after a slow network) within this window gets the same token. */
 const REPLAY_WINDOW_MS = 15 * 60 * 1000
 
+/** Version of the Terms & Conditions shown in the check-in form's dialog. Bump when that text materially changes. */
+const INTAKE_TERMS_VERSION = 'v2.0-terms'
+
+/**
+ * Everything the check-in Terms & Conditions cover. AI_PROCESSING gets both purposes, matching
+ * /api/consents: the AI providers process the transcript outside India.
+ */
+const INTAKE_CONSENTS: { consent_type: ConsentType; purpose: ConsentPurpose }[] = [
+  { consent_type: 'PATIENT_DATA_COLLECTION', purpose: 'clinical_documentation' },
+  { consent_type: 'CLINICAL_DOCUMENTATION', purpose: 'clinical_documentation' },
+  { consent_type: 'CONSULTATION_RECORDING', purpose: 'clinical_documentation' },
+  { consent_type: 'AI_PROCESSING', purpose: 'ai_processing' },
+  { consent_type: 'AI_PROCESSING', purpose: 'cross_border_ai' },
+]
+
 export async function submitPatientIntake(payload: PatientIntakePayload): Promise<{
   patient: Patient
   patientNumber: number
   queueToken: string
-  consent: Consent | null
+  consents: Consent[]
   replayed: boolean
 }> {
   const resolved = await resolveIntakeToken(payload.token)
@@ -198,7 +215,7 @@ export async function submitPatientIntake(payload: PatientIntakePayload): Promis
       patient: recent as Patient,
       patientNumber: recent.patient_number as number,
       queueToken: formatQueueToken(recent.patient_number as number),
-      consent: null,
+      consents: [],
       replayed: true,
     }
   }
@@ -241,26 +258,31 @@ export async function submitPatientIntake(payload: PatientIntakePayload): Promis
     preferred_language: payload.preferredLanguage || 'en',
   })
 
-  // 4. Record only the consent the patient actually gave on this form.
-  // Recording and AI-processing consent are obtained separately in the consultation.
-  const { data: consent, error: consentError } = await supabase
+  // 4. Record the consents the patient gave by tapping "Agree & submit": the Terms & Conditions cover
+  // data collection, clinical documentation, consultation recording and (cross-border) AI processing,
+  // so the doctor does not need to collect them again before recording. One multi-row insert.
+  const grantedAt = new Date().toISOString()
+  const { data: consents, error: consentError } = await supabase
     .from('consents')
-    .insert({
-      patient_id: newPatient.id,
-      doctor_id: doctorId,
-      clinic_id: clinicId,
-      consent_type: 'PATIENT_DATA_COLLECTION',
-      purpose: 'clinical_documentation',
-      notice_version: 'v1.0-intake',
-      status: 'active',
-      method: 'patient_portal_link',
-      scope: { source: 'patient_intake_form', intake_link_id: resolved.intakeLink.id },
-    })
+    .insert(
+      INTAKE_CONSENTS.map(({ consent_type, purpose }) => ({
+        patient_id: newPatient.id,
+        doctor_id: doctorId,
+        clinic_id: clinicId,
+        consent_type,
+        purpose,
+        notice_version: INTAKE_TERMS_VERSION,
+        status: 'active',
+        method: 'patient_portal_terms_agree',
+        granted_at: grantedAt,
+        scope: { source: 'patient_intake_form', accepted_via: 'agree_and_submit', intake_link_id: resolved.intakeLink.id },
+      })),
+    )
     .select()
-    .single()
 
-  if (consentError || !consent) {
-    // Without a consent record the registration is not lawful; undo it rather than report success.
+  if (consentError || !Array.isArray(consents) || consents.length !== INTAKE_CONSENTS.length) {
+    // Without the consent records the registration is not lawful; undo it rather than report success
+    // (consent rows cascade with the patient).
     await supabase.from('patients').delete().eq('id', newPatient.id).eq('clinic_id', clinicId)
     throw new IntakeError('Registration could not be completed. Please try again or ask reception for help.', 500)
   }
@@ -279,7 +301,7 @@ export async function submitPatientIntake(payload: PatientIntakePayload): Promis
     patient: newPatient,
     patientNumber,
     queueToken: formatQueueToken(patientNumber),
-    consent: consent as Consent,
+    consents: consents as Consent[],
     replayed: false,
   }
 }

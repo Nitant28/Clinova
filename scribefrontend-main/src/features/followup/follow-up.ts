@@ -33,7 +33,8 @@ const MAX_RATIONALE_CHARS = 240
 export const MAX_ANSWER_CHARS = 1_000
 
 export type FollowUpInput = {
-  region: 'ear' | 'nose' | 'throat'
+  /** Legacy consultations only; new consultations use the presenting complaint instead. */
+  region?: 'ear' | 'nose' | 'throat' | null
   /** Flattened, server-side transcript text. */
   transcript: string
   /** Doctor-confirmed structured history (symptom id → label + details), may be empty. */
@@ -58,7 +59,7 @@ export const FOLLOW_UP_SYSTEM_PROMPT = `You assist an ENT doctor during a live c
 
 Task:
 1. List the clinically relevant facts that are explicitly stated, each with a short verbatim quote from the transcript as evidence.
-2. Identify history that is MISSING or AMBIGUOUS for this specific complaint and anatomical region (e.g. duration not stated, side unclear, severity unknown, associated symptoms not asked, allergies not mentioned, red-flag symptoms not excluded).
+2. Identify history that is MISSING or AMBIGUOUS for this specific complaint (e.g. duration not stated, side unclear, severity unknown, associated symptoms not asked, allergies not mentioned, red-flag symptoms not excluded).
 3. Write one focused question for the doctor to ask the patient for each important gap (at most ${MAX_QUESTIONS}), most clinically important first.
 
 Rules:
@@ -127,8 +128,7 @@ export function buildFollowUpUserPrompt(input: FollowUpInput): string {
     ? input.answered.map((a) => `Q: ${a.question}\nA (doctor-recorded): ${a.answer}`).join('\n')
     : '(none)'
   return [
-    `Anatomical region: ${input.region}`,
-    '',
+    ...(input.region ? [`Anatomical region: ${input.region}`, ''] : []),
     'Doctor-confirmed history:',
     history,
     '',

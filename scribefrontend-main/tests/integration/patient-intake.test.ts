@@ -1,6 +1,6 @@
 /**
- * Label: mocked integration. Public intake submission: DOB, real history columns, honest consent
- * recording, duplicate/replay handling, queue numbering under concurrency. In-memory DB.
+ * Label: mocked integration. Public intake submission: DOB, real history columns, consents recorded from
+ * the one-tap "Agree & submit" terms, duplicate/replay handling, queue numbering under concurrency. In-memory DB.
  */
 import { FakeDb } from '../helpers/fake-supabase'
 
@@ -54,11 +54,49 @@ describe('public patient intake', () => {
     })
   })
 
-  it('records only the consent the patient gave on the form', async () => {
+  it('stores the "I am suffering from" selections, medicines, allergies and identity fields for the doctor', async () => {
+    const res = await submit({ ...body, chiefComplaint: 'Cough; Ear pain; Fever', gender: 'female' })
+    expect(res.status).toBe(200)
+    expect(db.table('patients')[0]).toMatchObject({
+      full_name: 'Asha Verma',
+      date_of_birth: '1988-02-14',
+      gender: 'female',
+      phone: '+91 98765 43210',
+      chief_complaint: 'Cough; Ear pain; Fever',
+      reported_medications: 'Telmisartan',
+      known_allergies: 'Penicillin',
+      symptoms_description: null,
+    })
+  })
+
+  it('records every consent the Terms & Conditions cover when the patient taps Agree & submit', async () => {
     await submit(body)
-    expect(db.table('consents')).toEqual([
-      expect.objectContaining({ consent_type: 'PATIENT_DATA_COLLECTION', purpose: 'clinical_documentation', status: 'active' }),
+    const consents = db.table('consents')
+    expect(consents.map((c) => `${c.consent_type}:${c.purpose}`).sort()).toEqual([
+      'AI_PROCESSING:ai_processing',
+      'AI_PROCESSING:cross_border_ai',
+      'CLINICAL_DOCUMENTATION:clinical_documentation',
+      'CONSULTATION_RECORDING:clinical_documentation',
+      'PATIENT_DATA_COLLECTION:clinical_documentation',
     ])
+    const patientId = db.table('patients')[0].id
+    for (const c of consents) {
+      expect(c).toMatchObject({
+        patient_id: patientId,
+        doctor_id: 'doc-a',
+        clinic_id: 'clinic-a',
+        status: 'active',
+        method: 'patient_portal_terms_agree',
+        notice_version: 'v2.0-terms',
+        scope: { source: 'patient_intake_form', accepted_via: 'agree_and_submit', intake_link_id: 'link-a' },
+      })
+    }
+  })
+
+  it('does not record consent again when a double submission is replayed', async () => {
+    await submit(body)
+    await submit(body)
+    expect(db.table('consents')).toHaveLength(5)
   })
 
   it('does not report success when the consent record cannot be written', async () => {
@@ -66,6 +104,45 @@ describe('public patient intake', () => {
     const res = await submit(body)
     expect(res.status).toBe(500)
     expect(db.table('patients')).toHaveLength(0)
+  })
+
+  it('rolls the registration back when only some consent rows are written', async () => {
+    db.onInsert = (table, row) =>
+      table === 'consents' && row.purpose === 'cross_border_ai' ? { message: 'violates check constraint' } : null
+    const res = await submit(body)
+    expect(res.status).toBe(500)
+    expect(db.table('patients')).toHaveLength(0)
+  })
+
+  it.each([
+    ['no consent', { dataCollectionConsentGranted: false }, /terms & conditions/i],
+    ['no complaint', { chiefComplaint: '  ' }, /suffering from/i],
+    ['no name', { fullName: '' }, /full name/i],
+  ])('rejects a submission with %s and creates nothing', async (_label, override, message) => {
+    const res = await submit({ ...body, ...override })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(message)
+    expect(db.table('patients')).toHaveLength(0)
+    expect(db.table('consents')).toHaveLength(0)
+  })
+
+  it('still accepts the optional fields older forms send', async () => {
+    const res = await submit({
+      ...body,
+      email: 'asha@example.com',
+      address: 'Andheri West, Mumbai',
+      emergencyContact: 'Spouse +91 90000 00000',
+      symptomsDescription: 'Pain worse at night',
+      symptomDuration: '3 days',
+      symptomSeverity: 'Moderate',
+    })
+    expect(res.status).toBe(200)
+    expect(db.table('patients')[0]).toMatchObject({
+      email: 'asha@example.com',
+      address: 'Andheri West, Mumbai',
+      symptom_duration: '3 days',
+      symptom_severity: 'Moderate',
+    })
   })
 
   it('does not reveal another patient’s name on a duplicate phone number', async () => {

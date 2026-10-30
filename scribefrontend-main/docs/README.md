@@ -16,3 +16,4 @@
 | Master release hardening (phase 17) | `phases/phase-17-master-release-hardening.md` |
 | UI redesign + design preview (phase 19) | `phases/phase-19-ui-redesign.md` — preview with `DESIGN_PREVIEW=1 next dev`, then open `/dev/preview` (dev only) |
 | Diarized transcription, 15–30+ min consultations, release fixes (phase 20) | `phases/phase-20-transcription-and-long-consultations.md` |
+| SOP report, 3-step consultation, check-in rework, OPD analytics (phase 21) | `phases/phase-21-sop-report-and-simple-flow.md` |
