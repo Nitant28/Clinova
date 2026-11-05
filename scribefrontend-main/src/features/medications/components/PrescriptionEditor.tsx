@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import MedicationAutocomplete, { type MedicationResult } from './MedicationAutocomplete'
 import { ui } from '@/components/ui/clinical-theme'
 import { cn } from '@/lib/utils'
@@ -19,11 +19,17 @@ export default function PrescriptionEditor({
   items,
   onChange,
   disabled,
+  renderItemAlerts,
+  itemTone,
 }: {
   patientId: string
   items: PrescriptionItem[]
   onChange: (items: PrescriptionItem[]) => void
   disabled?: boolean
+  /** Medication-safety alerts for one medicine, shown directly under its dose/frequency fields. */
+  renderItemAlerts?: (item: PrescriptionItem) => ReactNode
+  /** Border colour of a medicine card by its most severe alert. */
+  itemTone?: (item: PrescriptionItem) => 'high' | 'medium' | null
 }) {
   const [weightKg, setWeightKg] = useState('')
   const [freeText, setFreeText] = useState('')
@@ -142,7 +148,13 @@ export default function PrescriptionEditor({
             const state = dose[item.id] ?? { kind: 'idle' }
             const incomplete = !item.dose.trim() || !item.frequency.trim()
             return (
-              <li key={item.id} className="rounded-xl border border-line bg-surface-raised p-3.5">
+              <li
+                key={item.id}
+                className={cn(
+                  'rounded-xl border bg-surface-raised p-3.5',
+                  itemTone?.(item) === 'high' ? 'border-rose-300 ring-1 ring-rose-200' : itemTone?.(item) === 'medium' ? 'border-amber-300' : 'border-line',
+                )}
+              >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-ink">{item.name}</p>
@@ -212,6 +224,8 @@ export default function PrescriptionEditor({
                     onChange={(e) => update(item.id, { instructions: e.target.value })}
                   />
                 </div>
+
+                {renderItemAlerts?.(item)}
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {!disabled && (

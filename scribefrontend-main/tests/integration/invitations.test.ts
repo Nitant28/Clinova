@@ -63,10 +63,40 @@ beforeEach(() => {
 describe('invitation acceptance', () => {
   it('creates a new account, membership and consumes the token', async () => {
     createUser.mockResolvedValueOnce({ data: { user: { id: 'u-new' } }, error: null })
-    const res = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New' })
+    const res = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: 'MMC 2014/05/1234' })
     expect(res.status).toBe(200)
     expect(db.table('clinic_members')).toEqual([expect.objectContaining({ clinic_id: 'clinic-a', user_id: 'u-new', role: 'doctor' })])
     expect(db.table('invitations')[0]).toMatchObject({ status: 'accepted', accepted_by: 'u-new' })
+    // The registration number is captured once, at sign-up, for every report the doctor signs.
+    expect(db.table('profiles')[0]).toMatchObject({ id: 'u-new', registration_number: 'MMC 2014/05/1234' })
+  })
+
+  it('requires a valid registration number for a new doctor account', async () => {
+    const missing = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New' })
+    expect(missing.status).toBe(400)
+    expect((await missing.json()).code).toBe('registration_required')
+    const invalid = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: '<script>' })
+    expect((await invalid.json()).code).toBe('invalid_registration')
+    expect(createUser).not.toHaveBeenCalled()
+    expect(db.table('invitations')[0].status).toBe('pending')
+  })
+
+  it('does not ask staff who are not doctors for a registration number', async () => {
+    db.table('invitations')[0].role = 'reception'
+    createUser.mockResolvedValueOnce({ data: { user: { id: 'u-rec' } }, error: null })
+    expect((await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Front Desk' })).status).toBe(200)
+  })
+
+  it('still creates the account if the database predates the registration-number column', async () => {
+    db.onInsert = (table, row) => (table === 'profiles' && 'registration_number' in row ? { code: 'PGRST204', message: 'column missing' } : null)
+    try {
+      createUser.mockResolvedValueOnce({ data: { user: { id: 'u-new' } }, error: null })
+      const res = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: 'MMC 1' })
+      expect(res.status).toBe(200)
+      expect(db.table('profiles')[0]).toMatchObject({ id: 'u-new', full_name: 'Dr New' })
+    } finally {
+      db.onInsert = undefined
+    }
   })
 
   it('never changes the password of an existing account (takeover regression)', async () => {
@@ -116,15 +146,15 @@ describe('invitation acceptance', () => {
 
   it('cannot be used twice', async () => {
     createUser.mockResolvedValueOnce({ data: { user: { id: 'u-new' } }, error: null })
-    expect((await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New' })).status).toBe(200)
-    const second = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New' })
+    expect((await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: 'MMC 2014/05/1234' })).status).toBe(200)
+    const second = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: 'MMC 2014/05/1234' })
     expect(second.status).toBe(409)
   })
 
   it('rolls back the claim and the new account if membership fails', async () => {
     createUser.mockResolvedValueOnce({ data: { user: { id: 'u-new' } }, error: null })
     db.onInsert = (table) => (table === 'clinic_members' ? { code: '42501', message: 'denied' } : null)
-    const res = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New' })
+    const res = await post(accept, { token: TOKEN, password: 'correct-horse-1', fullName: 'Dr New', registrationNumber: 'MMC 2014/05/1234' })
     db.onInsert = undefined
     expect(res.status).toBe(500)
     expect(db.table('invitations')[0].status).toBe('pending')

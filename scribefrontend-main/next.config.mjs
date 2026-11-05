@@ -13,6 +13,11 @@ const nextConfig = {
       '/api/icd10/search': ['./data/icd/icd10cm_codes_2022-2.json'],
       '/api/patient/conditions': ['./data/icd/icd10cm_codes_2022-2.json'],
       '/api/reference/conditions': ['./data/icd/icd10cm_codes_2022-2.json'],
+      // Medication safety resolves typed brand names through the catalogue (live check and the sign gate).
+      '/api/consultations/[id]/medication-safety': ['./data/medications/indian_medicines.csv'],
+      '/api/consultations/[id]': ['./data/medications/indian_medicines.csv'],
+      '/api/safety/drug-interactions': ['./data/medications/indian_medicines.csv'],
+      '/api/drug-interactions': ['./data/medications/indian_medicines.csv'],
     },
   },
   // Clinical records, the media vault and reports now live in each patient's report.

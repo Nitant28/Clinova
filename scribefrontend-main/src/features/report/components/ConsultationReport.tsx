@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { AlertCircle, Check, ChevronDown, CircleDashed, Loader2, PenLine, RotateCcw, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ui } from '@/components/ui/clinical-theme'
-import { createClient } from '@/lib/db/supabase/client'
+import { normalizeRegistrationNumber, REGISTRATION_PLACEHOLDER } from '@/features/auth/registration-number'
 import { isValidStateTransition } from '@/lib/clinical/consultation-state'
 import TranscriptView from '@/components/clinical/TranscriptView'
 import ClinicalMediaPanel from '@/features/documents/components/ClinicalMediaPanel'
@@ -14,6 +14,8 @@ import type { ClinicalMediaItem } from '@/features/documents/components/MediaGal
 import type { ConsultationState } from '@/types/database'
 import SopReportEditor, { TranscriptHint, type AdministrativeInfo } from './SopReportEditor'
 import { REQUIRED_LABELS, mergeDraft, missingRequired, type RequiredSection, type SopReport } from '../sop'
+import { unresolvedHighAlerts } from '@/features/medications/safety/engine'
+import type { SafetyResult } from '@/features/medications/safety/server'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
@@ -65,12 +67,73 @@ export default function ConsultationReport({
   const [registration, setRegistration] = useState(doctor.registrationNumber ?? '')
   const [savedRegistration, setSavedRegistration] = useState(doctor.registrationNumber ?? '')
   const [regSaving, setRegSaving] = useState(false)
+  // Once on file (sign-up or Settings) the number is shown, not asked for again; "Change" reopens the field.
+  const [editingRegistration, setEditingRegistration] = useState(!doctor.registrationNumber)
   const [showTranscript, setShowTranscript] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
   const queue = useRef<Promise<void>>(Promise.resolve())
 
-  const missing = useMemo(() => missingRequired(report, savedRegistration), [report, savedRegistration])
+  // ---- Live medication-safety check (re-run whenever the medicines or patient findings change) ----
+  const [safety, setSafety] = useState<SafetyResult | null>(null)
+  const [safetyChecking, setSafetyChecking] = useState(false)
+  const [safetyError, setSafetyError] = useState<string | null>(null)
+  const [safetyFor, setSafetyFor] = useState('')
+  const safetyInput = useMemo(
+    () =>
+      JSON.stringify([
+        report.no_medication ? [] : report.prescriptions.map((p) => [p.id, p.name, p.composition, p.route]),
+        report.current_medications.map((m) => [m.text, m.status]),
+        report.past_history.map((x) => x.text),
+        report.examination.map((x) => x.text),
+        report.diagnoses.map((x) => x.name),
+        report.chief_complaints.map((x) => x.text),
+        report.procedures.map((x) => x.text),
+      ]),
+    [report.no_medication, report.prescriptions, report.current_medications, report.past_history, report.examination, report.diagnoses, report.chief_complaints, report.procedures],
+  )
+  useEffect(() => {
+    if (report.no_medication || !report.prescriptions.length) {
+      setSafety(null)
+      setSafetyError(null)
+      setSafetyChecking(false)
+      setSafetyFor(safetyInput)
+      return
+    }
+    const controller = new AbortController()
+    setSafetyChecking(true)
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/consultations/${consultationId}/medication-safety`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ report: reportRef.current }),
+          signal: controller.signal,
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json) throw new Error((json && json.error) || 'Medication safety check is unavailable.')
+        setSafety(json as SafetyResult)
+        setSafetyError(null)
+        setSafetyFor(safetyInput)
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return
+        setSafetyError('Medication safety check is unavailable right now.')
+        setSafetyFor(safetyInput)
+      } finally {
+        if (!controller.signal.aborted) setSafetyChecking(false)
+      }
+    }, 450)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+    // reportRef carries the latest report; safetyInput decides when a re-check is needed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [safetyInput, consultationId])
+  const safetyCurrent = safetyFor === safetyInput && !safetyChecking
+  const unresolved = useMemo(() => (safety ? unresolvedHighAlerts(safety.alerts, report.safety_overrides) : []), [safety, report.safety_overrides])
+
+  const missing = useMemo(() => missingRequired(report, savedRegistration, unresolved.length), [report, savedRegistration, unresolved.length])
 
   /** Serialised saves: each PATCH waits for the previous one, so edits can never land out of order. */
   const flush = useCallback(() => {
@@ -153,18 +216,29 @@ export default function ConsultationReport({
   }, [aiConsent, draft, flush, initialReport.draft.status, transcript])
 
   async function saveRegistration() {
-    const reg = registration.trim()
-    if (reg.length < 3 || reg.length > 40) {
-      setError('Registration number must be 3–40 characters.')
+    const reg = normalizeRegistrationNumber(registration, { required: true })
+    if (reg.ok === false) {
+      setError(reg.error)
       return
     }
     setRegSaving(true)
-    const { error: e } = await createClient().from('profiles').update({ registration_number: reg }).eq('id', doctor.userId)
-    setRegSaving(false)
-    if (e) setError('Could not save your registration number. Try again.')
-    else {
-      setSavedRegistration(reg)
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ registrationNumber: reg.value }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Could not save your registration number. Try again.')
+      const saved = json.profile?.registration_number ?? reg.value ?? ''
+      setRegistration(saved)
+      setSavedRegistration(saved)
+      setEditingRegistration(false)
       setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your registration number. Try again.')
+    } finally {
+      setRegSaving(false)
     }
   }
 
@@ -200,25 +274,48 @@ export default function ConsultationReport({
           <p className="font-display text-lg italic text-brand-800">{admin.consultant}</p>
         </div>
         <div>
-          <label htmlFor="sop-reg" className={ui.label}>
-            Medical registration number
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="sop-reg"
-              className={cn(ui.input, 'h-10 font-mono text-sm')}
-              value={registration}
-              maxLength={40}
-              placeholder="e.g. MMC 2014/05/1234"
-              onChange={(e) => setRegistration(e.target.value)}
-            />
-            {registration.trim() !== savedRegistration && (
-              <button type="button" className={ui.btnSecondary} onClick={saveRegistration} disabled={regSaving}>
-                {regSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Save'}
-              </button>
-            )}
-          </div>
-          <p className="mt-1 text-[11px] text-muted">Saved to your profile and printed on every report you sign.</p>
+          {editingRegistration ? (
+            <>
+              <label htmlFor="sop-reg" className={ui.label}>
+                Medical registration number
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="sop-reg"
+                  className={cn(ui.input, 'h-10 font-mono text-sm')}
+                  value={registration}
+                  maxLength={40}
+                  placeholder={REGISTRATION_PLACEHOLDER}
+                  onChange={(e) => setRegistration(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void saveRegistration()
+                    }
+                  }}
+                />
+                <button type="button" className={ui.btnSecondary} onClick={saveRegistration} disabled={regSaving || !registration.trim()}>
+                  {regSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Save'}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-muted">Saved to your profile once and printed on every report you sign.</p>
+            </>
+          ) : (
+            <>
+              <p className={ui.label}>Medical registration number</p>
+              <p className="flex items-center gap-3">
+                <span className="font-mono text-sm font-semibold text-ink" data-testid="registration-on-file">
+                  {savedRegistration}
+                </span>
+                {!signing && (
+                  <button type="button" className="text-xs font-semibold text-brand-700 hover:text-brand-900" onClick={() => setEditingRegistration(true)}>
+                    Change
+                  </button>
+                )}
+              </p>
+              <p className="mt-1 text-[11px] text-muted">From your profile. Printed on every report you sign.</p>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -246,7 +343,16 @@ export default function ConsultationReport({
             </button>
           </div>
         )}
-        <SopReportEditor report={report} onChange={update} patientId={patientId} admin={admin} missing={missing} disabled={signing} signOff={signOff} />
+        <SopReportEditor
+          report={report}
+          onChange={update}
+          patientId={patientId}
+          admin={admin}
+          missing={missing}
+          disabled={signing}
+          signOff={signOff}
+          safety={{ result: safety, checking: safetyChecking, error: safetyError, unresolved: unresolved.length }}
+        />
       </div>
 
       <aside className="space-y-4 xl:sticky xl:top-24 xl:self-start">
@@ -270,7 +376,7 @@ export default function ConsultationReport({
               )
             })}
           </ul>
-          <button type="button" className="btn-success mt-4 w-full" onClick={sign} disabled={signing || drafting || missing.length > 0}>
+          <button type="button" className="btn-success mt-4 w-full" onClick={sign} disabled={signing || drafting || missing.length > 0 || !safetyCurrent}>
             {signing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PenLine className="h-4 w-4" aria-hidden />}
             {signing ? 'Signing…' : 'Sign report'}
           </button>

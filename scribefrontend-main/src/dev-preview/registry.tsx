@@ -9,6 +9,7 @@ import PrivacyPage from '@/app/(doctor)/privacy/page'
 import DoctorLoading from '@/app/(doctor)/loading'
 import NewPatientForm from '@/features/patients/components/NewPatientForm'
 import ConsultationWizard from '@/features/encounters/components/ConsultationWizard'
+import { MedicationSafetyPreview } from './MedicationSafetyPreview'
 import { ReportView } from '@/features/report/components/ReportView'
 import type { SopDocumentMeta } from '@/features/report/components/SopReportDocument'
 import type { SopReport } from '@/features/report/sop'
@@ -92,6 +93,7 @@ const SAMPLE_REPORT: SopReport = {
   follow_up: { text: 'Review after 5 days', source: 'doctor', evidence: null },
   red_flags: [{ text: 'Seek care urgently for severe ear pain or swelling behind the ear', source: 'doctor', evidence: null }],
   draft: { status: 'ai', model: 'preview', at: NOW_ISO },
+  safety_overrides: [],
 }
 
 const SIGNED_META: SopDocumentMeta = {
@@ -388,6 +390,14 @@ export const PREVIEWS: PreviewEntry[] = [
         }}
       />
     ),
+  },
+  {
+    name: 'consultation-safety',
+    title: 'Consultation — medication safety alerts',
+    group: 'Consultation',
+    shell: 'doctor',
+    activePath: '/consultations',
+    render: () => <MedicationSafetyPreview />,
   },
   {
     name: 'consultation-signed',

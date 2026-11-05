@@ -3,6 +3,7 @@
  * dropdowns, and signed only when every required section is filled. Client- and server-safe.
  */
 import { formatPrescriptionsForNote, incompletePrescriptions, parsePrescriptions, type PrescriptionItem } from '@/features/medications/prescription'
+import type { SafetyOverride } from '@/features/medications/safety/engine'
 
 export type ItemSource = 'transcript' | 'intake' | 'doctor'
 
@@ -32,6 +33,10 @@ export type SopReport = {
    * doctor's profile later (RLS) and keeps the registration number valid at the time. Null until signed.
    */
   signature?: { doctor_name: string; registration_number: string | null } | null
+  /** Doctor's justification for prescribing despite a HIGH medication-safety alert (required to sign). */
+  safety_overrides: SafetyOverride[]
+  /** Medication-safety result at signing, stamped by the server (reference version + alerts shown). */
+  safety_check?: { version: string; checked_at: string; alerts: Array<{ id: string; severity: string; title: string }> } | null
 }
 
 export function emptyReport(): SopReport {
@@ -51,6 +56,8 @@ export function emptyReport(): SopReport {
     red_flags: [],
     draft: { status: 'none' },
     signature: null,
+    safety_overrides: [],
+    safety_check: null,
   }
 }
 
@@ -251,29 +258,52 @@ export function parseReport(raw: unknown): SopReport {
       at: str(draftRaw.at, 40) || null,
     },
     signature: signerName ? { doctor_name: signerName, registration_number: str(sig?.registration_number, 40) || null } : null,
+    safety_overrides: Array.isArray(r.safety_overrides)
+      ? (r.safety_overrides as Record<string, unknown>[])
+          .slice(0, 30)
+          .map((o) => ({ alert_id: str(o?.alert_id, 400), title: str(o?.title, 200), reason: str(o?.reason, 400) }))
+          .filter((o) => o.alert_id && o.reason)
+      : [],
+    safety_check: parseSafetyCheck(r.safety_check),
   }
 }
 
 // ---------- Completeness (sign-off gate) ----------
 
-export type RequiredSection = 'chief_complaints' | 'diagnoses' | 'prescriptions' | 'follow_up' | 'signature'
+function parseSafetyCheck(raw: unknown): SopReport['safety_check'] {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const version = str(r.version, 40)
+  if (!version) return null
+  return {
+    version,
+    checked_at: str(r.checked_at, 40),
+    alerts: Array.isArray(r.alerts)
+      ? (r.alerts as Record<string, unknown>[]).slice(0, 50).map((a) => ({ id: str(a?.id, 400), severity: str(a?.severity, 10), title: str(a?.title, 200) }))
+      : [],
+  }
+}
+
+export type RequiredSection = 'chief_complaints' | 'diagnoses' | 'prescriptions' | 'follow_up' | 'safety' | 'signature'
 
 export const REQUIRED_LABELS: Record<RequiredSection, string> = {
   chief_complaints: 'Chief complaint',
   diagnoses: 'Diagnosis',
   prescriptions: 'Prescription (or "No medicines prescribed")',
   follow_up: 'Follow-up plan',
+  safety: 'High-risk medicine alerts changed or justified',
   signature: 'Your medical registration number',
 }
 
 /** Required sections still missing. Empty = the report can be signed. */
-export function missingRequired(report: SopReport, registrationNumber: string | null | undefined): RequiredSection[] {
+export function missingRequired(report: SopReport, registrationNumber: string | null | undefined, unresolvedHighAlerts = 0): RequiredSection[] {
   const missing: RequiredSection[] = []
   if (!report.chief_complaints.length) missing.push('chief_complaints')
   if (!report.diagnoses.length) missing.push('diagnoses')
   const rxOk = report.no_medication ? report.prescriptions.length === 0 : report.prescriptions.length > 0 && incompletePrescriptions(report.prescriptions).length === 0
   if (!rxOk) missing.push('prescriptions')
   if (!report.follow_up) missing.push('follow_up')
+  if (unresolvedHighAlerts > 0) missing.push('safety')
   if (!registrationNumber || registrationNumber.trim().length < 3) missing.push('signature')
   return missing
 }
@@ -316,6 +346,7 @@ export function reportToText(
     lines.push('', 'CURRENT MEDICATIONS (RECONCILED)', report.current_medications.map((m) => `- ${m.text} — ${STATUS_LABEL[m.status]}`).join('\n'))
   }
   lines.push('', 'PRESCRIPTION', report.no_medication ? '- No medicines prescribed' : formatPrescriptionsForNote(report.prescriptions) || '- Not recorded')
+  for (const o of report.safety_overrides) lines.push(`  Safety alert acknowledged: ${o.title} — reason: ${o.reason}`)
   if (report.advice.length) lines.push('', 'ADVICE', list(report.advice))
   lines.push('', 'FOLLOW-UP', `- ${report.follow_up?.text ?? 'Not recorded'}`)
   if (report.red_flags.length) lines.push('', 'WHEN TO SEEK URGENT CARE', list(report.red_flags))

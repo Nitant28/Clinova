@@ -204,6 +204,23 @@ export function SopReportDocument({ report, meta, media }: { report: SopReport; 
                 </table>
               </div>
             )}
+            {report.safety_overrides.length > 0 && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700">Medication safety alerts acknowledged by the prescriber</p>
+                <ul className="mt-1 space-y-0.5 text-sm text-rose-900">
+                  {report.safety_overrides.map((o) => (
+                    <li key={o.alert_id}>
+                      <span className="font-semibold">{o.title}</span> — {o.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {report.safety_check && (
+              <p className="mt-2 text-[11px] text-subtle">
+                Checked for interactions, allergies and contraindications before signing (MediKiosk reference {report.safety_check.version}).
+              </p>
+            )}
           </div>
           {report.advice.length > 0 && (
             <Row label="Advice & diet">

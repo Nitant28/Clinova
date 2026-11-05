@@ -71,7 +71,7 @@ export function InviteAcceptView({
           </p>
         </div>
       </div>
-      <InviteForm token={token} email={email} existingAccount={existingAccount} />
+      <InviteForm token={token} email={email} existingAccount={existingAccount} role={role} />
     </AuthShell>
   )
 }

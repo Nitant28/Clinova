@@ -3,6 +3,8 @@ import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/db/supabase/service'
 import { getRequiredPublicEnv } from '@/lib/config/env'
 import crypto from 'crypto'
+import { normalizeRegistrationNumber } from '@/features/auth/registration-number'
+import { isMissingColumnError } from '@/lib/db/schema-errors'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,6 +44,8 @@ export async function POST(request: Request) {
   const token = typeof body?.token === 'string' ? body.token.trim() : ''
   const password = typeof body?.password === 'string' ? body.password : ''
   const fullName = typeof body?.fullName === 'string' ? body.fullName.trim().slice(0, 120) : ''
+  const registration = normalizeRegistrationNumber(body?.registrationNumber)
+  if (registration.ok === false) return fail(400, registration.error, 'invalid_registration')
 
   if (!token || !password) return fail(400, 'Token and password are required', 'invalid_request')
   if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) {
@@ -99,6 +103,10 @@ export async function POST(request: Request) {
     userId = existingProfile.id
   } else {
     if (!fullName) return fail(400, 'Full name is required', 'invalid_request')
+    // Doctors give their registration number once, at sign-up; it is printed on every report they sign.
+    if (invitation.role === 'doctor' && !registration.value) {
+      return fail(400, 'Medical registration number is required.', 'registration_required')
+    }
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
       password,
@@ -111,7 +119,7 @@ export async function POST(request: Request) {
     }
     userId = created.user.id
     createdUserId = userId
-    const { error: profileError } = await admin.from('profiles').upsert({
+    const profile = {
       id: userId,
       email,
       full_name: fullName,
@@ -119,7 +127,13 @@ export async function POST(request: Request) {
       platform_role: 'none',
       account_status: 'active',
       updated_at: new Date().toISOString(),
-    })
+    }
+    let { error: profileError } = await admin.from('profiles').upsert({ ...profile, registration_number: registration.value })
+    if (isMissingColumnError(profileError)) {
+      // Database older than this code (migration 017 not applied): never block sign-up over it; the doctor
+      // is asked for the number again before signing their first report.
+      ;({ error: profileError } = await admin.from('profiles').upsert(profile))
+    }
     if (profileError) {
       await admin.auth.admin.deleteUser(userId).catch(() => {})
       return fail(500, 'Could not finish setting up the account. Please retry.', 'profile_failed')

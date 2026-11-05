@@ -98,6 +98,8 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await doctor.locator('#fullName').fill(DOCTOR.name)
     await doctor.locator('#password').fill(DOCTOR.password)
     await doctor.locator('#confirmPassword').fill(DOCTOR.password)
+    // Asked once, at sign-up; printed on every report the doctor signs.
+    await doctor.locator('#registrationNumber').fill(REGISTRATION)
     await doctor.getByRole('button', { name: /Create account & join clinic/ }).click()
     await doctor.waitForURL(/\/login/)
     await doctor.locator('#login-email').fill(DOCTOR.email)
@@ -227,11 +229,20 @@ test('admin → doctor → patient intake → consultation, end to end', async (
       await followUp.fill('1 week')
       await doctor.getByRole('option', { name: 'Review after 1 week' }).click()
     }
-    // Signing stays blocked until the registration number is on file.
+    // The registration number given at sign-up is already on file — not asked again.
+    await expect(doctor.getByTestId('registration-on-file')).toHaveText(REGISTRATION)
+  })
+
+  await test.step('consultation step 3: medication safety blocks Augmentin for a penicillin-allergic patient', async () => {
+    const augmentinAlert = doctor.getByText(/High risk · Allergy: penicillin — Augmentin/)
+    await expect(augmentinAlert).toBeVisible({ timeout: 20_000 })
     await expect(doctor.getByRole('button', { name: 'Sign report' })).toBeDisabled()
-    await doctor.locator('#sop-reg').fill(REGISTRATION)
-    await doctor.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(doctor.getByRole('button', { name: 'Sign report' })).toBeEnabled({ timeout: 15_000 })
+    // Every HIGH alert needs a written clinical justification (or the medicine changed) before signing.
+    for (const box of await doctor.getByPlaceholder(/Clinical justification/).all()) {
+      await box.fill('Tolerated amoxicillin in 2025; the rash was to penicillin V. Patient counselled.')
+    }
+    await expect(doctor.getByText(/Justification recorded/).first()).toBeVisible()
+    await expect(doctor.getByRole('button', { name: 'Sign report' })).toBeEnabled({ timeout: 20_000 })
     await expect(doctor.getByText('All changes saved')).toBeVisible({ timeout: 15_000 })
   })
 
@@ -275,6 +286,10 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     expect(report.follow_up).toBeTruthy()
     expect(consults![0].note_text).toContain('CHIEF COMPLAINT')
     expect(consults![0].note_text).toContain(`Reg. No. ${REGISTRATION}`)
+    const safety = consults![0].report as { safety_overrides: Array<{ title: string; reason: string }>; safety_check: { version: string } }
+    expect(safety.safety_overrides).toEqual(expect.arrayContaining([expect.objectContaining({ title: expect.stringMatching(/^Allergy: penicillin/) })]))
+    expect(safety.safety_check.version).toBeTruthy()
+    expect(consults![0].note_text).toContain('Safety alert acknowledged: Allergy: penicillin')
     // The recording was held only while it was transcribed.
     const { data: leftover } = await db.storage.from('consultation-audio').list(`${clinic!.id}/${consults![0].id}`)
     expect(leftover ?? []).toHaveLength(0)

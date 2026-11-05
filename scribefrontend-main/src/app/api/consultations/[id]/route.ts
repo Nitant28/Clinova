@@ -6,6 +6,9 @@ import { logAudit } from '@/lib/security/audit'
 import { isAnatomicalRegion } from '@/features/questionnaire/schemas'
 import { REQUIRED_LABELS, missingRequired, parseReport, reportColumns, reportToText, type SopReport } from '@/features/report/sop'
 import { formatPatientAge } from '@/lib/clinical/age'
+import { isMissingColumnError, SCHEMA_OUTDATED } from '@/lib/db/schema-errors'
+import { evaluateReportSafety } from '@/features/medications/safety/server'
+import { unresolvedHighAlerts } from '@/features/medications/safety/engine'
 import type { ConsultationState } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
@@ -91,8 +94,8 @@ function buildPatch(body: Record<string, unknown>): Record<string, unknown> {
     if (!body.report || typeof body.report !== 'object' || Array.isArray(body.report)) throw new PatchError('report must be an object', 400)
     if (JSON.stringify(body.report).length > MAX_REPORT_JSON) throw new PatchError('report is too large', 400)
     // The report is the source of truth; the summary columns are derived from it, never sent separately.
-    // The signature is set only by the server when signing, never accepted from the client.
-    Object.assign(patch, reportColumns({ ...parseReport(body.report), signature: null }))
+    // The signature and the safety-check record are set only by the server when signing, never by the client.
+    Object.assign(patch, reportColumns({ ...parseReport(body.report), signature: null, safety_check: null }))
   }
   return patch
 }
@@ -144,24 +147,43 @@ export async function PATCH(
           { status: 422 },
         )
       }
-      const [{ data: profile }, { data: patient }] = await Promise.all([
+      const [{ data: profile, error: profileError }, { data: patient }] = await Promise.all([
         supabase.from('profiles').select('full_name, registration_number').eq('id', ctx.userId).maybeSingle(),
         supabase
           .from('patients')
-          .select('full_name, age, date_of_birth, gender, patient_number')
+          .select('full_name, age, date_of_birth, gender, patient_number, known_allergies')
           .eq('id', consultation.patient_id)
           .eq('clinic_id', ctx.clinicId)
           .maybeSingle(),
       ])
-      const missing = missingRequired(report, profile?.registration_number)
+      if (isMissingColumnError(profileError)) return NextResponse.json(SCHEMA_OUTDATED, { status: 503 })
+      // Medication safety is re-checked here, on the server's copy of the patient, whatever the browser showed.
+      const safety = await evaluateReportSafety(report, patient ?? null)
+      const unresolved = unresolvedHighAlerts(safety.alerts, report.safety_overrides)
+      const missing = missingRequired(report, profile?.registration_number, unresolved.length)
       if (missing.length) {
         return NextResponse.json(
-          { error: `Complete before signing: ${missing.map((m) => REQUIRED_LABELS[m]).join(', ')}.`, code: 'report_incomplete', missing },
+          {
+            error: `Complete before signing: ${missing.map((m) => REQUIRED_LABELS[m]).join(', ')}.`,
+            code: unresolved.length ? 'safety_override_required' : 'report_incomplete',
+            missing,
+            unresolved_alerts: unresolved.map((a) => ({ id: a.id, title: a.title })),
+          },
           { status: 422 },
         )
       }
+      const highTitles = new Map(safety.alerts.filter((a) => a.severity === 'HIGH').map((a) => [a.id, a.title]))
       const signedReport: SopReport = {
         ...report,
+        // Keep only justifications for alerts that still apply, titled from the server's own check.
+        safety_overrides: report.safety_overrides
+          .filter((o) => highTitles.has(o.alert_id))
+          .map((o) => ({ ...o, title: highTitles.get(o.alert_id)! })),
+        safety_check: {
+          version: safety.version,
+          checked_at: new Date().toISOString(),
+          alerts: safety.alerts.map(({ id, severity, title }) => ({ id, severity, title })),
+        },
         signature: { doctor_name: profile?.full_name || ctx.userName || 'Doctor', registration_number: profile?.registration_number?.trim() || null },
       }
       const note = reportToText(signedReport, {
@@ -200,6 +222,7 @@ export async function PATCH(
       .maybeSingle()
 
     if (error) {
+      if (isMissingColumnError(error)) return NextResponse.json(SCHEMA_OUTDATED, { status: 503 })
       return NextResponse.json({ error: 'Could not update consultation' }, { status: 500 })
     }
     if (!data) {

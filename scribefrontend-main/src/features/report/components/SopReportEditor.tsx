@@ -6,6 +6,9 @@ import { cn } from '@/lib/utils'
 import { ui } from '@/components/ui/clinical-theme'
 import DiagnosisSearch from '@/features/investigations/components/DiagnosisSearch'
 import PrescriptionEditor from '@/features/medications/components/PrescriptionEditor'
+import { ItemSafetyAlerts, SafetySummary, alertsForItem } from '@/features/medications/safety/components/SafetyAlerts'
+import type { SafetyAlert } from '@/features/medications/safety/engine'
+import type { SafetyResult } from '@/features/medications/safety/server'
 import { ENT_DIFFERENTIALS } from '@/features/investigations/data/ent-differentials'
 import OptionCombobox, { type RemoteSource } from './OptionCombobox'
 import { COMMON_CONDITIONS } from '@/features/intake/conditions'
@@ -189,6 +192,7 @@ export default function SopReportEditor({
   missing,
   disabled,
   signOff,
+  safety,
 }: {
   report: SopReport
   onChange: (next: SopReport) => void
@@ -199,6 +203,8 @@ export default function SopReportEditor({
   disabled?: boolean
   /** Signature & registration block, rendered at the end of section 5. */
   signOff?: React.ReactNode
+  /** Live medication-safety check of the prescription pad. */
+  safety?: { result: SafetyResult | null; checking: boolean; error: string | null; unresolved: number }
 }) {
   const [icdOpen, setIcdOpen] = useState(false)
   const set = (patch: Partial<SopReport>) => onChange({ ...report, ...patch })
@@ -209,6 +215,11 @@ export default function SopReportEditor({
   const removeFrom = (key: ListKey, index: number) => set({ [key]: report[key].filter((_, i) => i !== index) } as Partial<SopReport>)
   const texts = (key: ListKey) => report[key].map((i) => i.text)
   const dxNames = useMemo(() => report.diagnoses.map((d) => d.name), [report.diagnoses])
+
+  function justify(alert: SafetyAlert, reason: string) {
+    const rest = report.safety_overrides.filter((o) => o.alert_id !== alert.id)
+    set({ safety_overrides: reason.trim() ? [...rest, { alert_id: alert.id, title: alert.title, reason: reason.slice(0, 400) }] : rest })
+  }
 
   function addDiagnosis(name: string, code: string | null) {
     if (report.diagnoses.some((d) => (code && d.code === code) || d.name.toLowerCase() === name.toLowerCase())) return
@@ -391,8 +402,23 @@ export default function SopReportEditor({
         </Field>
 
         <Field title="Prescription (drug, dose, frequency, route, duration)" required missing={missing.includes('prescriptions')}>
+          {!report.no_medication && report.prescriptions.length > 0 && safety && (
+            <SafetySummary result={safety.result} checking={safety.checking} error={safety.error} unresolved={safety.unresolved} />
+          )}
           {!report.no_medication && (
-            <PrescriptionEditor patientId={patientId} items={report.prescriptions} onChange={(prescriptions) => set({ prescriptions })} disabled={disabled} />
+            <PrescriptionEditor
+              patientId={patientId}
+              items={report.prescriptions}
+              onChange={(prescriptions) => set({ prescriptions })}
+              disabled={disabled}
+              renderItemAlerts={(item) => (
+                <ItemSafetyAlerts itemId={item.id} result={safety?.result ?? null} overrides={report.safety_overrides} onJustify={justify} disabled={disabled} />
+              )}
+              itemTone={(item) => {
+                const alerts = alertsForItem(safety?.result ?? null, item.id)
+                return alerts.some((a) => a.severity === 'HIGH') ? 'high' : alerts.some((a) => a.severity === 'MEDIUM') ? 'medium' : null
+              }}
+            />
           )}
           <label className={cn('mt-3 flex cursor-pointer items-center gap-2 text-sm', report.no_medication ? 'font-semibold text-ink' : 'text-ink-soft')}>
             <input

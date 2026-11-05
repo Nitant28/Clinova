@@ -33,6 +33,8 @@ function completeReport(overrides: Record<string, unknown> = {}) {
 let staleStatus: string | null = null
 
 jest.mock('@/lib/db/supabase/server', () => ({ createClient: jest.fn(async () => db.client()) }))
+// Medicines in these tests carry compositions or known names; the 250k-row catalogue is not needed.
+jest.mock('@/features/medications/safety/resolve', () => ({ catalogueResolver: jest.fn(async () => undefined) }))
 jest.mock('@/lib/security/auth', () => ({
   getAuthorizedClinicContext: jest.fn(async () => ctx),
   verifyConsultationAccess: jest.fn(async (clinicId: string, id: string) => {
@@ -170,6 +172,46 @@ describe('consultation finalization', () => {
       doctor_name: 'Meera Kapoor',
       registration_number: 'MMC 2014/05/1234',
     })
+  })
+
+  it('blocks signing on an unjustified HIGH medication alert and records the justification once given', async () => {
+    db.table('patients')[0].known_allergies = 'Penicillin (rash)'
+    const blocked = await patch({ status: 'COMPLETED' })
+    expect(blocked.status).toBe(422)
+    const json = await blocked.json()
+    expect(json).toMatchObject({ code: 'safety_override_required', missing: ['safety'] })
+    expect(json.unresolved_alerts).toEqual([expect.objectContaining({ title: expect.stringMatching(/penicillin/i) })])
+
+    const alertId = json.unresolved_alerts[0].id as string
+    const tooShort = completeReport({ safety_overrides: [{ alert_id: alertId, title: 'x', reason: 'ok' }] })
+    expect((await patch({ status: 'COMPLETED', report: tooShort })).status).toBe(422)
+
+    const reason = 'Tolerated amoxicillin in 2025; previous rash was to penicillin V'
+    const ok = await patch({ status: 'COMPLETED', report: completeReport({ safety_overrides: [{ alert_id: alertId, title: 'forged title', reason }] }) })
+    expect(ok.status).toBe(200)
+    const row = db.table('consultations')[0]
+    const report = row.report as { safety_overrides: Array<{ title: string; reason: string }>; safety_check: { version: string; alerts: unknown[] } }
+    expect(report.safety_overrides).toEqual([{ alert_id: alertId, title: expect.stringMatching(/^Allergy: penicillin/), reason }])
+    expect(report.safety_check.version).toMatch(/^\d{4}\.\d{2}-\d+$/)
+    expect(report.safety_check.alerts).toHaveLength(1)
+    expect(String(row.note_text)).toContain(`Safety alert acknowledged: Allergy: penicillin`)
+  })
+
+  it('never accepts a safety-check record sent by the client', async () => {
+    const forged = { version: '9999', checked_at: 'now', alerts: [] }
+    expect((await patch({ report: completeReport({ safety_check: forged }) })).status).toBe(200)
+    expect((db.table('consultations')[0].report as { safety_check: unknown }).safety_check).toBeNull()
+  })
+
+  it('reports an outdated database clearly instead of a generic failure', async () => {
+    db.onUpdate = () => ({ code: 'PGRST204', message: "Could not find the 'report' column of 'consultations' in the schema cache" })
+    try {
+      const res = await patch({ report: completeReport() })
+      expect(res.status).toBe(503)
+      expect((await res.json()).code).toBe('schema_outdated')
+    } finally {
+      db.onUpdate = undefined
+    }
   })
 
   it('saves a draft report and derives the summary columns from it', async () => {

@@ -3,14 +3,18 @@
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
+import { normalizeRegistrationNumber, REGISTRATION_PLACEHOLDER } from '@/features/auth/registration-number'
 
 export default function InviteForm({
   token,
   email,
   existingAccount,
+  role,
 }: {
   token: string
   email: string
+  /** Invited role; doctors give their medical registration number once, here, for every report they sign. */
+  role?: string
   /** The email already has a MediKiosk account: confirm with its current password; nothing about it is changed. */
   existingAccount: boolean
 }) {
@@ -18,6 +22,7 @@ export default function InviteForm({
   const inFlight = useRef(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const askRegistration = !existingAccount && role === 'doctor'
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -36,6 +41,11 @@ export default function InviteForm({
       setError('Password must be at least 8 characters')
       return
     }
+    const registration = normalizeRegistrationNumber(formData.get('registrationNumber'), { required: askRegistration })
+    if (registration.ok === false) {
+      setError(registration.error)
+      return
+    }
 
     inFlight.current = true
     setLoading(true)
@@ -43,7 +53,7 @@ export default function InviteForm({
       const res = await fetch('/api/invite/accept', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, password, fullName }),
+        body: JSON.stringify({ token, password, fullName, registrationNumber: registration.value }),
       })
       const result = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(result.error || 'Failed to accept invitation')
@@ -74,6 +84,25 @@ export default function InviteForm({
             Full name
           </label>
           <input id="fullName" name="fullName" type="text" required autoComplete="name" className="input" placeholder="Dr. Priya Sharma" />
+        </div>
+      )}
+      {askRegistration && (
+        <div>
+          <label htmlFor="registrationNumber" className="label">
+            Medical registration number
+          </label>
+          <input
+            id="registrationNumber"
+            name="registrationNumber"
+            type="text"
+            required
+            minLength={3}
+            maxLength={40}
+            autoComplete="off"
+            className="input font-mono"
+            placeholder={REGISTRATION_PLACEHOLDER}
+          />
+          <p className="hint">Saved to your profile and printed on every report you sign. You can change it later in Settings.</p>
         </div>
       )}
       <div>

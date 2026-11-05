@@ -3,11 +3,11 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Loader2 } from 'lucide-react'
-import { createClient } from '@/lib/db/supabase/client'
+import { normalizeRegistrationNumber, REGISTRATION_PLACEHOLDER } from '@/features/auth/registration-number'
 
 type Props = { userId: string; initialName: string; email: string; initialRegistration?: string }
 
-export default function ProfileForm({ userId, initialName, email, initialRegistration = '' }: Props) {
+export default function ProfileForm({ initialName, email, initialRegistration = '' }: Props) {
   const router = useRouter()
   const [name, setName] = useState(initialName)
   const [registration, setRegistration] = useState(initialRegistration)
@@ -17,23 +17,28 @@ export default function ProfileForm({ userId, initialName, email, initialRegistr
   async function save(e: React.FormEvent) {
     e.preventDefault()
     if (saving) return
-    const reg = registration.trim()
-    if (reg && (reg.length < 3 || reg.length > 40)) {
-      setMsg({ kind: 'err', text: 'Registration number must be 3–40 characters.' })
+    const reg = normalizeRegistrationNumber(registration)
+    if (reg.ok === false) {
+      setMsg({ kind: 'err', text: reg.error })
       return
     }
     setSaving(true)
     setMsg(null)
-    const { error } = await createClient()
-      .from('profiles')
-      .update({ full_name: name.trim() || null, registration_number: reg || null })
-      .eq('id', userId)
-    setSaving(false)
-    if (error) {
-      setMsg({ kind: 'err', text: 'Could not save — please try again.' })
-    } else {
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: name, registrationNumber: reg.value }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Could not save — please try again.')
+      setRegistration(json.profile?.registration_number ?? '')
       setMsg({ kind: 'ok', text: 'Saved' })
       router.refresh()
+    } catch (err) {
+      setMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Could not save — please try again.' })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -62,7 +67,7 @@ export default function ProfileForm({ userId, initialName, email, initialRegistr
             value={registration}
             maxLength={40}
             onChange={(e) => setRegistration(e.target.value)}
-            placeholder="e.g. MMC 2014/05/1234"
+            placeholder={REGISTRATION_PLACEHOLDER}
           />
           <p className="hint">Required to sign reports. Printed with your signature.</p>
         </div>
