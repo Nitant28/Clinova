@@ -13,7 +13,7 @@ export default function InviteForm({
 }: {
   token: string
   email: string
-  /** Invited role; doctors give their medical registration number once, here, for every report they sign. */
+  /** Invited role; doctors give their medical registration number once, here, and are never asked again. */
   role?: string
   /** The email already has a MediKiosk account: confirm with its current password; nothing about it is changed. */
   existingAccount: boolean
@@ -102,7 +102,7 @@ export default function InviteForm({
             className="input font-mono"
             placeholder={REGISTRATION_PLACEHOLDER}
           />
-          <p className="hint">Saved to your profile and printed on every report you sign. You can change it later in Settings.</p>
+          <p className="hint">You enter this once — it is saved and printed on every report you sign. If it ever needs correcting, your administrator can update it.</p>
         </div>
       )}
       <div>

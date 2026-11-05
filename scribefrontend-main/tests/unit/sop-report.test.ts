@@ -36,17 +36,17 @@ describe('parseReport', () => {
 
 describe('missingRequired', () => {
   it('lists every required section that is not filled', () => {
-    expect(missingRequired(emptyReport(), null)).toEqual(['chief_complaints', 'diagnoses', 'prescriptions', 'follow_up', 'signature'])
+    expect(missingRequired(emptyReport())).toEqual(['chief_complaints', 'diagnoses', 'prescriptions', 'follow_up'])
+    expect(missingRequired(emptyReport(), 2)).toContain('safety')
   })
 
-  it('passes once complaint, diagnosis, complete prescription (or none), follow-up and registration are present', () => {
+  it('passes once complaint, diagnosis, complete prescription (or none) and follow-up are present — never asks for the registration number', () => {
     const r = emptyReport()
     r.chief_complaints = [{ text: 'Cough', source: 'doctor' }]
     r.diagnoses = [{ name: 'Acute pharyngitis', code: 'J029', status: 'provisional', source: 'doctor' }]
     r.follow_up = { text: 'Review after 1 week', source: 'doctor' }
     r.no_medication = true
-    expect(missingRequired(r, 'MMC 1234')).toEqual([])
-    expect(missingRequired(r, '  ')).toEqual(['signature'])
+    expect(missingRequired(r)).toEqual([])
   })
 })
 

@@ -63,10 +63,5 @@ export async function loadPatientContext(supabase: SupabaseClient, clinicId: str
   }
 }
 
-export async function loadRegistrationNumber(supabase: SupabaseClient, userId: string): Promise<string | null> {
-  const { data } = await supabase.from('profiles').select('registration_number').eq('id', userId).maybeSingle()
-  return (data?.registration_number as string | null | undefined) ?? null
-}
-
 export const encounterLabel = (iso: string | null | undefined) =>
   new Date(iso || Date.now()).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })

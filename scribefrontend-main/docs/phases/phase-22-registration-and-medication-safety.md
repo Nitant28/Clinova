@@ -2,7 +2,7 @@
 
 ## 1. Status
 
-- Status: Completed locally. Production still needs migration 017. The code below handles its absence clearly but cannot work around it.
+- Status: Completed locally. Production still needs migrations 017 and 018 (one SQL paste, see §2). The code handles their absence clearly but cannot work around it.
 - Date: 2026-11-05
 - Source: "changes to be made (3).docx" and the clinical-decision-support brief for drug interactions
 
@@ -12,18 +12,24 @@
 - "Could not save your registration number" appeared in the sign-off box.
 - The report showed "Not saved", so it could never be signed.
 
-**Fix.** Apply `supabase/migrations/017_sop_report.sql`. It adds two columns plus a length check and is idempotent.
+**Fix.** Apply `supabase/migrations/017_sop_report.sql`, then `018_registration_number_protection.sql`. Both are additive and re-runnable.
 
 **Hardening, so this class of error explains itself.**
 - **Clear messages.** Every write that hits a missing column returns `503 schema_outdated` with a message naming the migration (`src/lib/db/schema-errors.ts`). This replaces the earlier "try again".
 - **Single save path.** The profile is saved through `PATCH /api/profile` (server, own row only, validated) instead of a direct browser write.
 - **Sign-up never fails over the old schema.** Doctor sign-up falls back to creating the account without the number when the column is missing.
 
-## 3. Registration number, asked once
+## 3. Registration number: entered once by the doctor at onboarding (final design, 2026-11-05)
 
-- **At sign-up.** The invitation page asks a new doctor for their medical registration number. It is required for the doctor role and validated (3–40 characters; letters, digits, space, `/`, `-`, `.`). It is saved to the profile.
-- **On reports.** The report's sign-off shows the number on file, read-only, with a "Change" link. It is no longer an empty box on every visit. Settings can also change it.
-- **On signed records.** The number is stamped into each signed report (phase 21), so later changes never alter old records.
+| Where | Behaviour |
+|---|---|
+| Doctor sign-up (invite link) | The only place the doctor enters it. Required for the doctor role and validated, then saved to the profile. |
+| Doctor, report and Settings | Never shown or asked again. Signing is never blocked by it. `PATCH /api/profile` refuses it (`403 admin_managed`). |
+| Admin, Clinicians | Shows each doctor's "Reg. No. …", or an amber "Reg. No. missing" badge for doctors onboarded before it was collected. Inline Add/Edit (`PATCH /api/admin/doctors/registration`, audited). |
+| Database (migration 018) | `guard_profile_privileges` lets only the service role (sign-up, admin routes) or a platform admin change `profiles.registration_number`. A doctor's own session cannot. |
+| Signed report | The server stamps the signer's name and number at signing and prints "Reg. No." when on file. Later corrections never alter signed reports. |
+
+**Also fixed in 018.** The `audit_logs` check constraints from 002 rejected every administration event: invite, invitation accepted/revoked/resent, password-reset email, and profile changes. Those audit rows were being silently dropped. They are now accepted.
 
 ## 4. Prescription safety
 

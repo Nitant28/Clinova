@@ -59,7 +59,7 @@ export type ResumeConsultation = {
 }
 
 type Props = {
-  doctor: { userId: string; name: string; registrationNumber: string | null }
+  doctor: { userId: string; name: string }
   clinicName: string
   patient: WizardPatient | null
   media: ClinicalMediaItem[]
@@ -676,7 +676,6 @@ export default function ConsultationWizard({ doctor, clinicName, patient, media,
               department: `${clinicName} · OPD`,
               consultant: doctorLabel(doctor.name),
             }}
-            doctor={{ userId: doctor.userId, registrationNumber: doctor.registrationNumber }}
             media={mediaItems}
           />
         )}

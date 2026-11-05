@@ -98,7 +98,7 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await doctor.locator('#fullName').fill(DOCTOR.name)
     await doctor.locator('#password').fill(DOCTOR.password)
     await doctor.locator('#confirmPassword').fill(DOCTOR.password)
-    // Asked once, at sign-up; printed on every report the doctor signs.
+    // Entered once, here, at onboarding — never asked again.
     await doctor.locator('#registrationNumber').fill(REGISTRATION)
     await doctor.getByRole('button', { name: /Create account & join clinic/ }).click()
     await doctor.waitForURL(/\/login/)
@@ -107,6 +107,18 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await doctor.getByRole('button', { name: /^Sign in/ }).click()
     await doctor.waitForURL('**/dashboard')
     await expect(doctor.getByText(CLINIC.name).first()).toBeVisible()
+  })
+
+  await test.step('the administrator sees the doctor’s registration number on Clinicians', async () => {
+    await admin.goto('/admin/doctors')
+    const row = admin.locator('tr', { hasText: DOCTOR.email })
+    await expect(row.getByText(`Reg. No. ${REGISTRATION}`)).toBeVisible()
+  })
+
+  await test.step('the doctor’s settings do not show or ask for the registration number', async () => {
+    await doctor.goto('/settings')
+    await expect(doctor.getByRole('heading', { name: 'Profile' })).toBeVisible()
+    await expect(doctor.getByText(/registration number/i)).toHaveCount(0)
   })
 
   await test.step('doctor creates a patient check-in link', async () => {
@@ -229,8 +241,8 @@ test('admin → doctor → patient intake → consultation, end to end', async (
       await followUp.fill('1 week')
       await doctor.getByRole('option', { name: 'Review after 1 week' }).click()
     }
-    // The registration number given at sign-up is already on file — not asked again.
-    await expect(doctor.getByTestId('registration-on-file')).toHaveText(REGISTRATION)
+    // The doctor is never asked for (or shown) the registration number while writing the report.
+    await expect(doctor.getByText(/registration number/i)).toHaveCount(0)
   })
 
   await test.step('consultation step 3: medication safety blocks Augmentin for a penicillin-allergic patient', async () => {

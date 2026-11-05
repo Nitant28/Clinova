@@ -147,8 +147,9 @@ export async function PATCH(
           { status: 422 },
         )
       }
-      const [{ data: profile, error: profileError }, { data: patient }] = await Promise.all([
-        supabase.from('profiles').select('full_name, registration_number').eq('id', ctx.userId).maybeSingle(),
+      const [{ data: profile }, { data: patient }] = await Promise.all([
+        // '*' so signing still works if the registration_number column is absent (number simply not printed).
+        supabase.from('profiles').select('*').eq('id', ctx.userId).maybeSingle(),
         supabase
           .from('patients')
           .select('full_name, age, date_of_birth, gender, patient_number, known_allergies')
@@ -156,11 +157,10 @@ export async function PATCH(
           .eq('clinic_id', ctx.clinicId)
           .maybeSingle(),
       ])
-      if (isMissingColumnError(profileError)) return NextResponse.json(SCHEMA_OUTDATED, { status: 503 })
       // Medication safety is re-checked here, on the server's copy of the patient, whatever the browser showed.
       const safety = await evaluateReportSafety(report, patient ?? null)
       const unresolved = unresolvedHighAlerts(safety.alerts, report.safety_overrides)
-      const missing = missingRequired(report, profile?.registration_number, unresolved.length)
+      const missing = missingRequired(report, unresolved.length)
       if (missing.length) {
         return NextResponse.json(
           {

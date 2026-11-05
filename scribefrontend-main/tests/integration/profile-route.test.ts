@@ -1,6 +1,6 @@
 /**
- * Label: mocked integration. PATCH /api/profile — the doctor's own name and registration number:
- * validation, own-row only, and a clear message when the database is missing migration 017.
+ * Label: mocked integration. PATCH /api/profile — the doctor's own display name only; the registration
+ * number is administrator-managed and refused here.
  */
 import { FakeDb } from '../helpers/fake-supabase'
 
@@ -26,29 +26,28 @@ beforeEach(() => {
   }
 })
 
-it('saves the registration number on the signed-in doctor only', async () => {
-  const res = await patch({ registrationNumber: '  2025/08/09413 ' })
+it('updates the signed-in user’s own name only', async () => {
+  const res = await patch({ fullName: '  Dr  Yash   Khanna ' })
   expect(res.status).toBe(200)
-  expect((await res.json()).profile).toMatchObject({ registration_number: '2025/08/09413' })
-  expect(db.table('profiles')[1].registration_number).toBe('MMC 9')
+  expect(db.table('profiles')[0].full_name).toBe('Dr Yash Khanna')
+  expect(db.table('profiles')[1].full_name).toBe('Other')
 })
 
-it('validates the number', async () => {
-  for (const bad of ['ab', 'x'.repeat(41), 'MMC <1>']) {
-    const res = await patch({ registrationNumber: bad })
-    expect(res.status).toBe(400)
-  }
-  expect(db.table('profiles')[0].registration_number).toBeNull()
+it('refuses to change the registration number — it is managed by the administrator', async () => {
+  const res = await patch({ fullName: 'Yash', registrationNumber: '2025/08/09413' })
+  expect(res.status).toBe(403)
+  expect((await res.json()).code).toBe('admin_managed')
+  expect(db.table('profiles')[0]).toMatchObject({ full_name: 'Yash', registration_number: null })
 })
 
 it('requires a signed-in user', async () => {
   user = null
-  expect((await patch({ registrationNumber: 'MMC 1' })).status).toBe(401)
+  expect((await patch({ fullName: 'Yash' })).status).toBe(401)
 })
 
 it('explains an outdated database instead of "try again"', async () => {
-  db.onUpdate = () => ({ code: 'PGRST204', message: "Could not find the 'registration_number' column" })
-  const res = await patch({ registrationNumber: 'MMC 1' })
+  db.onUpdate = () => ({ code: 'PGRST204', message: "Could not find the 'full_name' column" })
+  const res = await patch({ fullName: 'Yash K' })
   expect(res.status).toBe(503)
-  expect(await res.json()).toMatchObject({ code: 'schema_outdated', error: expect.stringContaining('migration 017') })
+  expect(await res.json()).toMatchObject({ code: 'schema_outdated', error: expect.stringContaining('migrations') })
 })

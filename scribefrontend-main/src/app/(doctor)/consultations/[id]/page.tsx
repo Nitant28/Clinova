@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { getAuthorizedClinicContext, verifyConsultationAccess } from '@/lib/security/auth'
 import { createClient } from '@/lib/db/supabase/server'
 import ConsultationWizard from '@/features/encounters/components/ConsultationWizard'
-import { loadPatientContext, loadRegistrationNumber } from '@/features/encounters/server/consultation-context'
+import { loadPatientContext } from '@/features/encounters/server/consultation-context'
 import { ReportView } from '@/features/report/components/ReportView'
 import { loadRecordView } from '@/features/report/server/record-view'
 
@@ -39,15 +39,12 @@ export default async function ConsultationDetailPage({ params }: { params: { id:
     )
   }
 
-  const [context, registrationNumber] = await Promise.all([
-    loadPatientContext(supabase, ctx.clinicId, consultation.patient_id),
-    loadRegistrationNumber(supabase, ctx.userId),
-  ])
+  const context = await loadPatientContext(supabase, ctx.clinicId, consultation.patient_id)
   if (!context) notFound()
 
   return (
     <ConsultationWizard
-      doctor={{ userId: ctx.userId, name: ctx.userName || 'Doctor', registrationNumber }}
+      doctor={{ userId: ctx.userId, name: ctx.userName || 'Doctor' }}
       clinicName={ctx.clinicName || 'Clinic'}
       patient={context.patient}
       media={context.media}

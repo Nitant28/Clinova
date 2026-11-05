@@ -129,11 +129,13 @@ describe('consultation finalization', () => {
     expect(db.table('consultations')[0].note_text).toContain('No medicines prescribed')
   })
 
-  it("requires the doctor's registration number to sign", async () => {
+  it('never blocks signing on the registration number (administrator-managed); prints it only when on file', async () => {
     db.table('profiles')[0].registration_number = null
     const res = await patch({ status: 'COMPLETED' })
-    expect(res.status).toBe(422)
-    expect((await res.json()).missing).toEqual(['signature'])
+    expect(res.status).toBe(200)
+    const row = db.table('consultations')[0]
+    expect((row.report as { signature: unknown }).signature).toEqual({ doctor_name: 'Meera Kapoor', registration_number: null })
+    expect(String(row.note_text)).not.toContain('Reg. No.')
   })
 
   it('refuses to sign a consultation without a report', async () => {

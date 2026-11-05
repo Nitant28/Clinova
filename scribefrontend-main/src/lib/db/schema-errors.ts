@@ -11,5 +11,5 @@ export function isMissingColumnError(error: DbError): boolean {
 
 export const SCHEMA_OUTDATED = {
   code: 'schema_outdated',
-  error: 'The database is missing a required update (migration 017). Ask your administrator to apply it, then try again.',
+  error: 'The database is missing a required update (migrations 017–018). Ask your administrator to apply them, then try again.',
 } as const

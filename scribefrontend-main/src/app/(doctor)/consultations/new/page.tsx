@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { getAuthorizedClinicContext } from '@/lib/security/auth'
 import { createClient } from '@/lib/db/supabase/server'
 import ConsultationWizard from '@/features/encounters/components/ConsultationWizard'
-import { loadPatientContext, loadRegistrationNumber } from '@/features/encounters/server/consultation-context'
+import { loadPatientContext } from '@/features/encounters/server/consultation-context'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,17 +11,14 @@ export default async function NewConsultationPage({ searchParams }: { searchPara
   const supabase = await createClient()
   const patientId = searchParams.patient_id
 
-  // Independent reads in one parallel round-trip; everything is clinic-scoped (and RLS-filtered).
-  const [context, registrationNumber] = await Promise.all([
-    patientId ? loadPatientContext(supabase, ctx.clinicId, patientId) : Promise.resolve(null),
-    loadRegistrationNumber(supabase, ctx.userId),
-  ])
+  // Patient, media and consents in one parallel, clinic-scoped (and RLS-filtered) round-trip.
+  const context = patientId ? await loadPatientContext(supabase, ctx.clinicId, patientId) : null
   if (patientId && !context) notFound()
 
   return (
     <ConsultationWizard
       key={patientId ?? 'search'}
-      doctor={{ userId: ctx.userId, name: ctx.userName || 'Doctor', registrationNumber }}
+      doctor={{ userId: ctx.userId, name: ctx.userName || 'Doctor' }}
       clinicName={ctx.clinicName || 'Clinic'}
       patient={context?.patient ?? null}
       media={context?.media ?? []}

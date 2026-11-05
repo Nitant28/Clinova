@@ -1,7 +1,9 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Check, Copy, KeyRound, Mail, RefreshCw, X } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { BadgeCheck, Check, Copy, KeyRound, Loader2, Mail, Pencil, RefreshCw, X } from 'lucide-react'
+import { normalizeRegistrationNumber, REGISTRATION_PLACEHOLDER } from '@/features/auth/registration-number'
 import { Avatar } from '@/components/ui/Avatar'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -15,6 +17,7 @@ export interface DoctorMember {
     email: string
     account_status: string | null
     platform_role: string | null
+    registration_number?: string | null
   } | null
   clinics?: {
     id: string
@@ -145,6 +148,9 @@ export default function DoctorsTable({ members, pendingInvitations }: Props) {
                             {profile?.platform_role === 'super_admin' && <span className="badge-violet">Super admin</span>}
                           </p>
                           <p className="truncate text-xs text-muted">{email}</p>
+                          {member.role === 'doctor' && profile?.id && profile.platform_role !== 'super_admin' && (
+                            <RegistrationNumber userId={profile.id} value={profile.registration_number ?? null} onSaved={(message) => setBanner({ type: 'success', message })} />
+                          )}
                         </div>
                       </div>
                     </td>
@@ -207,6 +213,109 @@ export default function DoctorsTable({ members, pendingInvitations }: Props) {
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * A doctor's medical registration number. The doctor enters it once when they accept their invitation;
+ * afterwards only the administrator can correct it, here. "Missing" flags doctors onboarded before it was
+ * collected. Edits apply to future reports only — signed reports keep the number they were signed with.
+ */
+function RegistrationNumber({ userId, value, onSaved }: { userId: string; value: string | null; onSaved: (message: string) => void }) {
+  const router = useRouter()
+  const [current, setCurrent] = useState(value)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save() {
+    const reg = normalizeRegistrationNumber(draft, { required: true })
+    if (reg.ok === false) {
+      setError(reg.error)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/admin/doctors/registration', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, registrationNumber: reg.value }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Could not save the registration number')
+      setCurrent(json.profile?.registration_number ?? reg.value)
+      setEditing(false)
+      onSaved('Registration number saved. It will be printed on this doctor’s future reports.')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the registration number')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (editing) {
+    return (
+      <div className="mt-1.5 space-y-1">
+        <div className="flex items-center gap-1.5">
+          <input
+            aria-label="Medical registration number"
+            className="input h-8 w-48 font-mono text-xs"
+            value={draft}
+            maxLength={40}
+            placeholder={REGISTRATION_PLACEHOLDER}
+            autoFocus
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void save()
+              } else if (e.key === 'Escape') {
+                setEditing(false)
+              }
+            }}
+          />
+          <button type="button" className="btn-primary btn-sm" onClick={save} disabled={saving}>
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : 'Save'}
+          </button>
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setEditing(false)} disabled={saving}>
+            Cancel
+          </button>
+        </div>
+        {error && (
+          <p className="text-[11px] text-rose-700" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <p className="mt-1 flex items-center gap-2 text-[11px]">
+      {current ? (
+        <span className="inline-flex items-center gap-1 font-mono text-ink-soft">
+          <BadgeCheck className="h-3 w-3 text-emerald-600" aria-hidden />
+          Reg. No. {current}
+        </span>
+      ) : (
+        <span className="badge-amber">Reg. No. missing</span>
+      )}
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-900"
+        onClick={() => {
+          setDraft(current ?? '')
+          setError(null)
+          setEditing(true)
+        }}
+      >
+        <Pencil className="h-3 w-3" aria-hidden />
+        {current ? 'Edit' : 'Add'}
+      </button>
+    </p>
   )
 }
 

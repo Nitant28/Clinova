@@ -29,6 +29,7 @@ import { POST as accept } from '@/app/api/invite/accept/route'
 import { POST as resend } from '@/app/api/admin/invitations/resend/route'
 import { POST as revoke } from '@/app/api/admin/invitations/revoke/route'
 import { POST as resetPassword } from '@/app/api/admin/doctors/reset-password/route'
+import { PATCH as setRegistration } from '@/app/api/admin/doctors/registration/route'
 
 const TOKEN = 'a'.repeat(64)
 const HASH = crypto.createHash('sha256').update(TOKEN).digest('hex')
@@ -204,5 +205,31 @@ describe('admin password reset', () => {
     const res = await post(resetPassword, { email: 'doc@clinic.test' })
     expect(res.status).toBe(200)
     expect(resetPasswordForEmail).toHaveBeenCalledWith('doc@clinic.test', expect.objectContaining({ redirectTo: expect.stringContaining('/reset-password') }))
+  })
+})
+
+describe('registration number afterwards (administrator only)', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const patch = (body: unknown) => setRegistration(new Request('http://localhost/api', { method: 'PATCH', body: JSON.stringify(body) }))
+
+  it('lets the administrator correct it, or add it for a doctor onboarded before it was collected', async () => {
+    db.tables.profiles = [{ id, email: 'doc@clinic.test', platform_role: 'none', registration_number: null }]
+    expect((await patch({ userId: id, registrationNumber: 'x' })).status).toBe(400)
+    const res = await patch({ userId: id, registrationNumber: 'MMC 2014/05/1234' })
+    expect(res.status).toBe(200)
+    expect(db.table('profiles')[0].registration_number).toBe('MMC 2014/05/1234')
+    expect((await patch({ userId: '22222222-2222-4222-8222-222222222222', registrationNumber: 'MMC 1' })).status).toBe(404)
+  })
+
+  it('explains an outdated database instead of failing silently', async () => {
+    db.tables.profiles = [{ id, email: 'doc@clinic.test', platform_role: 'none' }]
+    db.onUpdate = () => ({ code: 'PGRST204', message: 'column missing' })
+    try {
+      const res = await patch({ userId: id, registrationNumber: 'MMC 1' })
+      expect(res.status).toBe(503)
+      expect((await res.json()).code).toBe('schema_outdated')
+    } finally {
+      db.onUpdate = undefined
+    }
   })
 })

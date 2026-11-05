@@ -123,8 +123,11 @@ export type Consent = {
   withdrawn_at: string | null
 }
 
-export type AuditAction = 'view' | 'create' | 'update' | 'delete' | 'export' | 'ai_process' | 'login' | 'logout' | 'suspend' | 'activate' | 'invite'
-export type AuditResourceType = 'patient' | 'consultation' | 'media' | 'consent' | 'data_request' | 'clinic' | 'invitation' | 'system'
+/** Must match the audit_logs check constraints (migration 018). */
+export type AuditAction =
+  | 'view' | 'create' | 'update' | 'delete' | 'export' | 'ai_process' | 'login' | 'logout' | 'suspend' | 'activate'
+  | 'invite' | 'invitation_accepted' | 'resend_invitation' | 'revoke_invitation' | 'send_password_reset'
+export type AuditResourceType = 'patient' | 'consultation' | 'media' | 'consent' | 'data_request' | 'clinic' | 'invitation' | 'profile' | 'system'
 
 export type AuditLog = {
   id: string

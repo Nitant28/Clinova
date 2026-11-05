@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import { AlertCircle, Check, ChevronDown, CircleDashed, Loader2, PenLine, RotateCcw, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ui } from '@/components/ui/clinical-theme'
-import { normalizeRegistrationNumber, REGISTRATION_PLACEHOLDER } from '@/features/auth/registration-number'
 import { isValidStateTransition } from '@/lib/clinical/consultation-state'
 import TranscriptView from '@/components/clinical/TranscriptView'
 import ClinicalMediaPanel from '@/features/documents/components/ClinicalMediaPanel'
@@ -41,7 +40,6 @@ export default function ConsultationReport({
   transcript,
   aiConsent,
   admin,
-  doctor,
   media,
 }: {
   consultationId: string
@@ -52,7 +50,6 @@ export default function ConsultationReport({
   transcript: string | null
   aiConsent: boolean
   admin: AdministrativeInfo
-  doctor: { userId: string; registrationNumber: string | null }
   media: ClinicalMediaItem[]
 }) {
   const router = useRouter()
@@ -64,11 +61,6 @@ export default function ConsultationReport({
   // True from the first render when a draft is due, so nothing else starts an AI call before it.
   const [drafting, setDrafting] = useState(() => Boolean(transcript && aiConsent && initialReport.draft.status === 'none'))
   const [signing, setSigning] = useState(false)
-  const [registration, setRegistration] = useState(doctor.registrationNumber ?? '')
-  const [savedRegistration, setSavedRegistration] = useState(doctor.registrationNumber ?? '')
-  const [regSaving, setRegSaving] = useState(false)
-  // Once on file (sign-up or Settings) the number is shown, not asked for again; "Change" reopens the field.
-  const [editingRegistration, setEditingRegistration] = useState(!doctor.registrationNumber)
   const [showTranscript, setShowTranscript] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
@@ -133,7 +125,7 @@ export default function ConsultationReport({
   const safetyCurrent = safetyFor === safetyInput && !safetyChecking
   const unresolved = useMemo(() => (safety ? unresolvedHighAlerts(safety.alerts, report.safety_overrides) : []), [safety, report.safety_overrides])
 
-  const missing = useMemo(() => missingRequired(report, savedRegistration, unresolved.length), [report, savedRegistration, unresolved.length])
+  const missing = useMemo(() => missingRequired(report, unresolved.length), [report, unresolved.length])
 
   /** Serialised saves: each PATCH waits for the previous one, so edits can never land out of order. */
   const flush = useCallback(() => {
@@ -215,33 +207,6 @@ export default function ConsultationReport({
     }
   }, [aiConsent, draft, flush, initialReport.draft.status, transcript])
 
-  async function saveRegistration() {
-    const reg = normalizeRegistrationNumber(registration, { required: true })
-    if (reg.ok === false) {
-      setError(reg.error)
-      return
-    }
-    setRegSaving(true)
-    try {
-      const res = await fetch('/api/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ registrationNumber: reg.value }),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Could not save your registration number. Try again.')
-      const saved = json.profile?.registration_number ?? reg.value ?? ''
-      setRegistration(saved)
-      setSavedRegistration(saved)
-      setEditingRegistration(false)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save your registration number. Try again.')
-    } finally {
-      setRegSaving(false)
-    }
-  }
-
   async function sign() {
     if (signing || missing.length) return
     setSigning(true)
@@ -262,62 +227,13 @@ export default function ConsultationReport({
     }
   }
 
+  // The registration number is not shown or asked for here: the administrator records it at onboarding
+  // and the server adds it to the report when it is signed.
   const signOff = (
-    <div className={cn('rounded-xl border p-4', missing.includes('signature') ? 'border-rose-200 bg-rose-50/30' : 'border-line bg-white')}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold text-ink">Doctor&apos;s signature &amp; registration number</h4>
-        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-700 ring-1 ring-inset ring-rose-200">Required</span>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <p className={ui.label}>Signed by</p>
-          <p className="font-display text-lg italic text-brand-800">{admin.consultant}</p>
-        </div>
-        <div>
-          {editingRegistration ? (
-            <>
-              <label htmlFor="sop-reg" className={ui.label}>
-                Medical registration number
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="sop-reg"
-                  className={cn(ui.input, 'h-10 font-mono text-sm')}
-                  value={registration}
-                  maxLength={40}
-                  placeholder={REGISTRATION_PLACEHOLDER}
-                  onChange={(e) => setRegistration(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      void saveRegistration()
-                    }
-                  }}
-                />
-                <button type="button" className={ui.btnSecondary} onClick={saveRegistration} disabled={regSaving || !registration.trim()}>
-                  {regSaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Save'}
-                </button>
-              </div>
-              <p className="mt-1 text-[11px] text-muted">Saved to your profile once and printed on every report you sign.</p>
-            </>
-          ) : (
-            <>
-              <p className={ui.label}>Medical registration number</p>
-              <p className="flex items-center gap-3">
-                <span className="font-mono text-sm font-semibold text-ink" data-testid="registration-on-file">
-                  {savedRegistration}
-                </span>
-                {!signing && (
-                  <button type="button" className="text-xs font-semibold text-brand-700 hover:text-brand-900" onClick={() => setEditingRegistration(true)}>
-                    Change
-                  </button>
-                )}
-              </p>
-              <p className="mt-1 text-[11px] text-muted">From your profile. Printed on every report you sign.</p>
-            </>
-          )}
-        </div>
-      </div>
+    <div className="rounded-xl border border-line bg-white p-4">
+      <h4 className="mb-2 text-sm font-semibold text-ink">Doctor&apos;s signature</h4>
+      <p className={ui.label}>Signed by</p>
+      <p className="font-display text-lg italic text-brand-800">{admin.consultant}</p>
     </div>
   )
 

@@ -12,7 +12,8 @@ export default async function AdminDoctorsPage() {
   const [membersResult, invitationsResult] = await Promise.all([
     supabase
       .from('clinic_members')
-      .select('role, created_at, profiles(id, full_name, email, account_status, platform_role), clinics(id, name)')
+      // profiles(*) works before and after migration 017 adds registration_number.
+      .select('role, created_at, profiles(*), clinics(id, name)')
       .order('created_at', { ascending: false }),
     supabase
       .from('invitations')

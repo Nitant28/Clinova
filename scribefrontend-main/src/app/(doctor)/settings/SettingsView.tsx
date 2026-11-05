@@ -7,18 +7,17 @@ import { PageHeader } from '@/components/ui/PageHeader'
 export type SettingsData = {
   userId: string
   fullName: string
-  registrationNumber?: string
   email: string
   clinics: Array<{ clinicId: string; name: string; role: string }>
   currentClinicId: string | null
 }
 
-export function SettingsView({ userId, fullName, registrationNumber = '', email, clinics, currentClinicId }: SettingsData) {
+export function SettingsView({ userId, fullName, email, clinics, currentClinicId }: SettingsData) {
   return (
     <div className="page-narrow">
       <PageHeader eyebrow="Account" title="Settings" description="Your profile, clinic and security." />
       <div className="space-y-6">
-        <ProfileForm userId={userId} initialName={fullName} initialRegistration={registrationNumber} email={email} />
+        <ProfileForm userId={userId} initialName={fullName} email={email} />
         <ClinicSwitcher clinics={clinics} currentClinicId={currentClinicId} />
         <section className="card">
           <div className="card-header">

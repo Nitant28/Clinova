@@ -284,7 +284,7 @@ function parseSafetyCheck(raw: unknown): SopReport['safety_check'] {
   }
 }
 
-export type RequiredSection = 'chief_complaints' | 'diagnoses' | 'prescriptions' | 'follow_up' | 'safety' | 'signature'
+export type RequiredSection = 'chief_complaints' | 'diagnoses' | 'prescriptions' | 'follow_up' | 'safety'
 
 export const REQUIRED_LABELS: Record<RequiredSection, string> = {
   chief_complaints: 'Chief complaint',
@@ -292,11 +292,13 @@ export const REQUIRED_LABELS: Record<RequiredSection, string> = {
   prescriptions: 'Prescription (or "No medicines prescribed")',
   follow_up: 'Follow-up plan',
   safety: 'High-risk medicine alerts changed or justified',
-  signature: 'Your medical registration number',
 }
 
-/** Required sections still missing. Empty = the report can be signed. */
-export function missingRequired(report: SopReport, registrationNumber: string | null | undefined, unresolvedHighAlerts = 0): RequiredSection[] {
+/**
+ * Required sections still missing. Empty = the report can be signed. The doctor's registration number is
+ * not part of this: it is recorded by the administrator at onboarding and added to the report at signing.
+ */
+export function missingRequired(report: SopReport, unresolvedHighAlerts = 0): RequiredSection[] {
   const missing: RequiredSection[] = []
   if (!report.chief_complaints.length) missing.push('chief_complaints')
   if (!report.diagnoses.length) missing.push('diagnoses')
@@ -304,7 +306,6 @@ export function missingRequired(report: SopReport, registrationNumber: string | 
   if (!rxOk) missing.push('prescriptions')
   if (!report.follow_up) missing.push('follow_up')
   if (unresolvedHighAlerts > 0) missing.push('safety')
-  if (!registrationNumber || registrationNumber.trim().length < 3) missing.push('signature')
   return missing
 }
 

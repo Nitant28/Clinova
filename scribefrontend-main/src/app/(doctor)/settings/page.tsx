@@ -15,7 +15,7 @@ export default async function SettingsPage() {
   if (!user) redirect('/login')
 
   const [{ data: profile }, { data: memberships }] = await Promise.all([
-    supabase.from('profiles').select('full_name, email, registration_number').eq('id', user.id).maybeSingle(),
+    supabase.from('profiles').select('full_name, email').eq('id', user.id).maybeSingle(),
     supabase.from('clinic_members').select('clinic_id, role, clinics(id, name, status)').eq('user_id', user.id),
   ])
 
@@ -36,7 +36,6 @@ export default async function SettingsPage() {
     <SettingsView
       userId={user.id}
       fullName={profile?.full_name ?? ''}
-      registrationNumber={profile?.registration_number ?? ''}
       email={profile?.email ?? user.email ?? ''}
       clinics={clinics}
       currentClinicId={currentClinicId}

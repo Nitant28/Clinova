@@ -43,7 +43,7 @@ export function MedicationSafetyPreview() {
         report={report}
         onChange={setReport}
         patientId="p-1"
-        missing={missingRequired(report, 'MMC 2014/05/1234', unresolved)}
+        missing={missingRequired(report, unresolved)}
         admin={{
           patientName: 'Asha Verma',
           ageLabel: '58 y',

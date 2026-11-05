@@ -108,7 +108,7 @@ const SIGNED_META: SopDocumentMeta = {
   patient: { name: 'Asha Verma', ageLabel: age('1988-02-14'), gender: 'female', patientId: '#101', phone: '+91 98200 11223', allergies: 'Penicillin (rash)' },
 }
 
-const WIZARD_DOCTOR = { userId: 'u', name: 'Meera Kapoor', registrationNumber: 'MMC 2014/05/1234' }
+const WIZARD_DOCTOR = { userId: 'u', name: 'Meera Kapoor' }
 
 const OPD_CASES = [
   { dx: DIAGNOSES[0], complaint: 'Ear pain; Ear discharge' },
@@ -376,7 +376,7 @@ export const PREVIEWS: PreviewEntry[] = [
     activePath: '/consultations',
     render: () => (
       <ConsultationWizard
-        doctor={{ ...WIZARD_DOCTOR, registrationNumber: null }}
+        doctor={WIZARD_DOCTOR}
         clinicName="Sunrise ENT Clinic"
         patient={WIZARD_PATIENT}
         media={[]}
