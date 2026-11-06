@@ -87,6 +87,15 @@ export function SopReportDocument({ report, meta, media }: { report: SopReport; 
           </div>
         </header>
 
+        {report.consultant_summary?.text && (
+          <section className="break-inside-avoid rounded-xl border border-brand-100 bg-brand-50/50 p-4" aria-labelledby="consultant-summary-title">
+            <h3 id="consultant-summary-title" className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700">
+              Consultant summary
+            </h3>
+            <p className="text-sm leading-relaxed text-ink">{report.consultant_summary.text}</p>
+          </section>
+        )}
+
         <section className="break-inside-avoid">
           <Heading n={1} title="Administrative & demographics" />
           <div className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-line bg-surface-raised p-4 text-sm 2xl:grid-cols-4 print:grid-cols-4">

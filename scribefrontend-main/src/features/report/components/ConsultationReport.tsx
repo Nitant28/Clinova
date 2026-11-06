@@ -12,6 +12,8 @@ import FollowUpPanel from '@/features/followup/components/FollowUpPanel'
 import type { ClinicalMediaItem } from '@/features/documents/components/MediaGallery'
 import type { ConsultationState } from '@/types/database'
 import SopReportEditor, { TranscriptHint, type AdministrativeInfo } from './SopReportEditor'
+import ConsultantSummaryPanel from './ConsultantSummaryPanel'
+import { buildTemplateSummary, summaryBasis, type ConsultantSummary } from '../summary'
 import { REQUIRED_LABELS, mergeDraft, missingRequired, type RequiredSection, type SopReport } from '../sop'
 import { unresolvedHighAlerts } from '@/features/medications/safety/engine'
 import type { SafetyResult } from '@/features/medications/safety/server'
@@ -151,8 +153,11 @@ export default function ConsultationReport({
     return queue.current
   }, [consultationId])
 
+  // Once signing starts nothing may change the report any more (a late summary update must not be saved).
+  const locked = useRef(false)
   const update = useCallback(
     (next: SopReport) => {
+      if (locked.current) return
       reportRef.current = next
       setReport(next)
       dirty.current = true
@@ -207,12 +212,74 @@ export default function ConsultationReport({
     }
   }, [aiConsent, draft, flush, initialReport.draft.status, transcript])
 
+  // ---- Consultant summary: always present and in step with the report ----
+  // While the report is incomplete (or AI is not consented) the summary is built from the report itself —
+  // instant and never failing. Once it is complete, an AI narrative grounded in the report replaces it.
+  // Text the doctor edits is never overwritten; they are told if the report changes afterwards.
+  const basis = useMemo(() => summaryBasis(report), [report])
+  const summaryComplete = useMemo(() => missingRequired(report).length === 0, [report])
+  const [summaryUpdating, setSummaryUpdating] = useState(false)
+  const [summaryNonce, setSummaryNonce] = useState(0)
+  const aiTriedFor = useRef<string | null>(null)
+  const who = useMemo(() => ({ ageLabel: admin.ageLabel, gender: admin.gender }), [admin.ageLabel, admin.gender])
+  const writeSummary = useCallback((s: ConsultantSummary) => update({ ...reportRef.current, consultant_summary: s }), [update])
+
+  useEffect(() => {
+    const current = reportRef.current.consultant_summary
+    if (current?.source === 'doctor') return
+    if (!current || current.basis !== basis) writeSummary(buildTemplateSummary(reportRef.current, who))
+    const wantAi = summaryComplete && aiConsent
+    if (!wantAi || aiTriedFor.current === basis || (current?.source === 'ai' && current.basis === basis)) return
+    const controller = new AbortController()
+    setSummaryUpdating(true)
+    const timer = setTimeout(async () => {
+      aiTriedFor.current = basis
+      try {
+        const res = await fetch(`/api/consultations/${consultationId}/summary`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ report: reportRef.current }),
+          signal: controller.signal,
+        })
+        const json = await res.json().catch(() => null)
+        const next = json?.summary as ConsultantSummary | undefined
+        // Apply only if it still describes the report on screen and the doctor has not taken over the text.
+        if (res.ok && next?.text && next.basis === summaryBasis(reportRef.current) && reportRef.current.consultant_summary?.source !== 'doctor') {
+          writeSummary(next)
+        }
+      } catch {
+        // The built-from-report summary is already in place.
+      } finally {
+        if (!controller.signal.aborted) setSummaryUpdating(false)
+      }
+    }, 1800)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      setSummaryUpdating(false)
+    }
+  }, [basis, summaryComplete, aiConsent, consultationId, who, writeSummary, summaryNonce])
+
+  function editSummary(text: string) {
+    writeSummary({ text, source: 'doctor', basis, generated_at: new Date().toISOString(), model: null })
+  }
+
+  function regenerateSummary() {
+    aiTriedFor.current = null
+    writeSummary({ ...buildTemplateSummary(reportRef.current, who), basis: '' })
+    setSummaryNonce((n) => n + 1)
+  }
+
+  const summary = report.consultant_summary ?? null
+  const summaryStale = Boolean(summary && summary.source === 'doctor' && summary.basis !== basis)
+
   async function sign() {
     if (signing || missing.length) return
     setSigning(true)
     setError(null)
     try {
       await flush()
+      locked.current = true
       if (!EDITABLE_STATES.includes(statusRef.current)) {
         const moved = await patchConsultation(consultationId, { status: 'CLINICAL_ENTRY' })
         if (moved.consultation?.status) statusRef.current = moved.consultation.status
@@ -222,13 +289,14 @@ export default function ConsultationReport({
       router.replace(`/consultations/${consultationId}`)
       router.refresh()
     } catch (err) {
+      locked.current = false
       setError(err instanceof Error ? err.message : 'Could not sign the report')
       setSigning(false)
     }
   }
 
-  // The registration number is not shown or asked for here: the administrator records it at onboarding
-  // and the server adds it to the report when it is signed.
+  // The registration number is not shown or asked for here: the doctor gave it once at sign-up and the
+  // server adds it to the report when it is signed.
   const signOff = (
     <div className="rounded-xl border border-line bg-white p-4">
       <h4 className="mb-2 text-sm font-semibold text-ink">Doctor&apos;s signature</h4>
@@ -259,6 +327,14 @@ export default function ConsultationReport({
             </button>
           </div>
         )}
+        <ConsultantSummaryPanel
+          summary={summary}
+          stale={summaryStale}
+          updating={summaryUpdating}
+          disabled={signing}
+          onEdit={editSummary}
+          onRegenerate={regenerateSummary}
+        />
         <SopReportEditor
           report={report}
           onChange={update}
@@ -291,6 +367,10 @@ export default function ConsultationReport({
                 </li>
               )
             })}
+            <li className={cn('flex items-center gap-2', summaryStale ? 'text-amber-700' : 'text-ink')}>
+              {summary && !summaryStale ? <Check className="h-4 w-4 text-emerald-600" aria-hidden /> : <CircleDashed className="h-4 w-4" aria-hidden />}
+              {summaryStale ? 'Consultant summary — review your edit' : 'Consultant summary'}
+            </li>
           </ul>
           <button type="button" className="btn-success mt-4 w-full" onClick={sign} disabled={signing || drafting || missing.length > 0 || !safetyCurrent}>
             {signing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PenLine className="h-4 w-4" aria-hidden />}

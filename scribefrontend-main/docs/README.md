@@ -18,3 +18,4 @@
 | Diarized transcription, 15–30+ min consultations, release fixes (phase 20) | `phases/phase-20-transcription-and-long-consultations.md` |
 | SOP report, 3-step consultation, check-in rework, OPD analytics (phase 21) | `phases/phase-21-sop-report-and-simple-flow.md` |
 | Registration number at sign-up, prescription safety / drug interactions (phase 22) | `phases/phase-22-registration-and-medication-safety.md` |
+| Consultant summary in the report and medical history (phase 23) | `phases/phase-23-consultant-summary.md` |

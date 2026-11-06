@@ -16,7 +16,7 @@ export type RecordView = {
 }
 
 const VISIT_COLUMNS =
-  'id, consultation_date, status, report, note_text, chief_complaint, history_text, examination_text, diagnosis_name, diagnosis_code, diagnosis_status, current_medications, doctor_id, finalized_by, finalized_at'
+  'id, consultation_date, status, report, note_text, chief_complaint, history_text, examination_text, diagnosis_name, diagnosis_code, diagnosis_status, current_medications, ai_summary, doctor_id, finalized_by, finalized_at'
 
 /**
  * Everything the patient record screen shows, in two parallel round-trips: patient + media + visits,
@@ -67,6 +67,8 @@ export async function loadRecordView(
       diagnosis: v.diagnosis_name,
       signed: v.status === 'COMPLETED',
       current: v.id === selected?.id,
+      // The visit's consultant summary, for the patient's medical history.
+      summary: (v.report as { consultant_summary?: { text?: string } } | null)?.consultant_summary?.text || v.ai_summary || null,
     })),
     report,
     reportText: signed ? selected?.note_text ?? null : null,

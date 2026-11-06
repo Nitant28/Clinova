@@ -94,6 +94,13 @@ const SAMPLE_REPORT: SopReport = {
   red_flags: [{ text: 'Seek care urgently for severe ear pain or swelling behind the ear', source: 'doctor', evidence: null }],
   draft: { status: 'ai', model: 'preview', at: NOW_ISO },
   safety_overrides: [],
+  consultant_summary: {
+    text: 'A 38 y female patient presented with left ear pain for 3 days, discharge from the left ear since last night and fever. On examination the left tympanic membrane was bulging. Diagnosed with acute suppurative otitis media of the left ear (provisional) and treated with Augmentin 625 Duo twice daily for 5 days and Ciplox ear drops; aural toilet was done. Advised to keep the ear dry, with review after 5 days.',
+    source: 'ai',
+    basis: 'preview',
+    generated_at: NOW_ISO,
+    model: 'preview',
+  },
 }
 
 const SIGNED_META: SopDocumentMeta = {
@@ -252,8 +259,15 @@ export const PREVIEWS: PreviewEntry[] = [
         patient={{ id: 'p-1', phone: '+91 98200 11223', email: 'asha.verma@example.test' }}
         media={[]}
         visits={[
-          { id: 'c-1', date: minutesAgo(35), diagnosis: 'Acute suppurative otitis media, left ear', signed: true, current: true },
-          { id: 'c-9', date: daysAgo(120), diagnosis: 'Otitis externa', signed: true, current: false },
+          { id: 'c-1', date: minutesAgo(35), diagnosis: 'Acute suppurative otitis media, left ear', signed: true, current: true, summary: SAMPLE_REPORT.consultant_summary?.text },
+          {
+            id: 'c-9',
+            date: daysAgo(120),
+            diagnosis: 'Otitis externa',
+            signed: true,
+            current: false,
+            summary: 'A 38 y female patient presented with itching and pain in the right ear for a week after swimming. The external canal was oedematous. Diagnosed with otitis externa (final) and treated with ciprofloxacin ear drops for 7 days; advised to keep the ear dry.',
+          },
         ]}
         backHref="/patients"
         backLabel="All patients"

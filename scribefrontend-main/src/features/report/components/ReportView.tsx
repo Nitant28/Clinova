@@ -7,7 +7,7 @@ import SendReportActions from './SendReportActions'
 import { SopReportDocument, type SopDocumentMeta } from './SopReportDocument'
 import type { SopReport } from '../sop'
 
-export type VisitLink = { id: string; date: string; diagnosis: string | null; signed: boolean; current: boolean }
+export type VisitLink = { id: string; date: string; diagnosis: string | null; signed: boolean; current: boolean; summary?: string | null }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 
@@ -104,7 +104,7 @@ export function ReportView({
           <section className={ui.panel} aria-labelledby="visits-title">
             <h2 id="visits-title" className={cn(ui.panelTitle, 'mb-3 flex items-center gap-2')}>
               <CalendarClock className="h-4 w-4 text-brand-600" aria-hidden />
-              Visits
+              Medical history
             </h2>
             {visits.length ? (
               <ul className="space-y-1">
@@ -122,7 +122,8 @@ export function ReportView({
                         <span className="font-semibold text-ink">{day(v.date)}</span>
                         <span className={v.signed ? 'badge-green' : 'badge-amber'}>{v.signed ? 'Signed' : 'Draft'}</span>
                       </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted">{v.diagnosis || 'No diagnosis yet'}</span>
+                      <span className="mt-0.5 block truncate text-xs font-medium text-ink-soft">{v.diagnosis || 'No diagnosis yet'}</span>
+                      {v.summary && <span className="mt-1 line-clamp-3 block text-[11px] leading-relaxed text-muted">{v.summary}</span>}
                     </Link>
                   </li>
                 ))}

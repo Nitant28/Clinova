@@ -61,6 +61,13 @@ it("shows a colleague's signed report under the colleague's name and registratio
   expect(view!.meta).toMatchObject({ signed: true, doctorName: 'Meera Kapoor', registrationNumber: 'MMC 1' })
 })
 
+it("lists every visit with its consultant summary for the patient's medical history", async () => {
+  db.table('consultations')[0].report = { ...report({ doctor_name: 'Meera Kapoor', registration_number: 'MMC 1' }), consultant_summary: { text: 'Ear pain for 3 days; acute otitis media.', source: 'ai', basis: 'b' } }
+  db.table('consultations').push({ id: 'c0', patient_id: 'p1', clinic_id: 'clinic-a', status: 'COMPLETED', doctor_id: 'doc-a', consultation_date: '2026-06-01T04:30:00Z', report: null, ai_summary: 'Older visit summary.' })
+  const view = await loadRecordView(client(), viewer, 'p1')
+  expect(view!.visits.map((v) => v.summary)).toEqual(['Ear pain for 3 days; acute otitis media.', 'Older visit summary.'])
+})
+
 it('never shows the viewer as the signer of an unstamped colleague report', async () => {
   db.table('consultations')[0].report = report(null)
   const view = await loadRecordView(client(), viewer, 'p1')

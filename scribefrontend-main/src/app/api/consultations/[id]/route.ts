@@ -9,6 +9,7 @@ import { formatPatientAge } from '@/lib/clinical/age'
 import { isMissingColumnError, SCHEMA_OUTDATED } from '@/lib/db/schema-errors'
 import { evaluateReportSafety } from '@/features/medications/safety/server'
 import { unresolvedHighAlerts } from '@/features/medications/safety/engine'
+import { buildTemplateSummary, summaryIsCurrent } from '@/features/report/summary'
 import type { ConsultationState } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
@@ -173,8 +174,13 @@ export async function PATCH(
         )
       }
       const highTitles = new Map(safety.alerts.filter((a) => a.severity === 'HIGH').map((a) => [a.id, a.title]))
+      // Every signed report carries a summary that matches it: the doctor's own text, or a current AI/auto
+      // summary; anything missing or out of date is rebuilt from the final report.
+      const who = { ageLabel: patient ? formatPatientAge(patient) : null, gender: patient?.gender ?? null }
+      const consultantSummary = summaryIsCurrent(report) ? report.consultant_summary! : buildTemplateSummary(report, who)
       const signedReport: SopReport = {
         ...report,
+        consultant_summary: consultantSummary,
         // Keep only justifications for alerts that still apply, titled from the server's own check.
         safety_overrides: report.safety_overrides
           .filter((o) => highTitles.has(o.alert_id))

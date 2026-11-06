@@ -258,10 +258,21 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await expect(doctor.getByText('All changes saved')).toBeVisible({ timeout: 15_000 })
   })
 
+  await test.step('consultation step 3: the consultant summary is written from the finished report', async () => {
+    const summary = doctor.getByTestId('consultant-summary')
+    await expect(summary).toHaveValue(/ear/i, { timeout: 30_000 })
+    await expect(summary).toHaveValue(/otitis media/i)
+    // Once the report is complete the AI narrative replaces the built-from-report version (or keeps it if not grounded).
+    await expect(doctor.getByText('Updating…')).toHaveCount(0, { timeout: 40_000 })
+    console.log(`E2E_SUMMARY ${(await summary.inputValue()).slice(0, 600)}`)
+    await expect(doctor.getByText('All changes saved')).toBeVisible({ timeout: 15_000 })
+  })
+
   await test.step('consultation: sign and send to the patient', async () => {
     await doctor.getByRole('button', { name: 'Sign report' }).click()
     await expect(doctor.getByText('Signed record')).toBeVisible({ timeout: 60_000 })
     await expect(doctor.getByText(`Reg. No. ${REGISTRATION}`)).toBeVisible()
+    await expect(doctor.locator('section[aria-labelledby="consultant-summary-title"]')).toContainText(/otitis media/i)
     await expect(doctor.getByRole('link', { name: /Send on WhatsApp/ })).toHaveAttribute('href', /^https:\/\/wa\.me\/919000012345\?text=/)
   })
 
@@ -270,6 +281,10 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     await doctor.goto(`/patients/${p!.id}`)
     await expect(doctor.getByText('Signed record')).toBeVisible()
     await expect(doctor.getByText('Acute otitis media').first()).toBeVisible()
+    // The visit, with its consultant summary, is in the patient's medical history.
+    const history = doctor.locator('section[aria-labelledby="visits-title"]')
+    await expect(history.getByRole('heading', { name: 'Medical history' })).toBeVisible()
+    await expect(history).toContainText(/otitis media/i)
     const media = doctor.locator('section[aria-labelledby="media-title"]')
     await expect(media.getByRole('img').first()).toBeVisible({ timeout: 30_000 })
   })
@@ -288,7 +303,7 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     )
     const { data: consults } = await db
       .from('consultations')
-      .select('id, status, region, report, note_text, transcript_text, clinic_id, stt_job')
+      .select('id, status, region, report, note_text, ai_summary, summary_provider, transcript_text, clinic_id, stt_job')
       .eq('patient_id', patients![0].id)
     expect(consults).toHaveLength(1)
     expect(consults![0]).toMatchObject({ status: 'COMPLETED', region: null, transcript_text: null, clinic_id: clinic!.id, stt_job: null })
@@ -297,6 +312,11 @@ test('admin → doctor → patient intake → consultation, end to end', async (
     expect((report.chief_complaints as Array<{ text: string }>).some((c) => /fever/i.test(c.text))).toBe(true)
     expect(report.follow_up).toBeTruthy()
     expect(consults![0].note_text).toContain('CHIEF COMPLAINT')
+    const saved = (consults![0].report as { consultant_summary: { text: string; source: string } }).consultant_summary
+    expect(saved.text.length).toBeGreaterThan(40)
+    expect(['ai', 'template']).toContain(saved.source)
+    expect(consults![0]).toMatchObject({ ai_summary: saved.text, summary_provider: saved.source })
+    expect(consults![0].note_text).toContain('CONSULTANT SUMMARY')
     expect(consults![0].note_text).toContain(`Reg. No. ${REGISTRATION}`)
     const safety = consults![0].report as { safety_overrides: Array<{ title: string; reason: string }>; safety_check: { version: string } }
     expect(safety.safety_overrides).toEqual(expect.arrayContaining([expect.objectContaining({ title: expect.stringMatching(/^Allergy: penicillin/) })]))

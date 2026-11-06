@@ -216,6 +216,32 @@ describe('consultation finalization', () => {
     }
   })
 
+  it('always signs with a consultant summary that matches the report, saved for the medical history', async () => {
+    const res = await patch({ status: 'COMPLETED' })
+    expect(res.status).toBe(200)
+    const row = db.table('consultations')[0]
+    const summary = (row.report as { consultant_summary: { text: string; source: string } }).consultant_summary
+    expect(summary.source).toBe('template')
+    expect(summary.text).toMatch(/^A 34 y male patient presented with left ear pain for 3 days\./)
+    expect(summary.text).toContain('Acute suppurative otitis media, left ear (final)')
+    expect(row.ai_summary).toBe(summary.text)
+    expect(row.summary_provider).toBe('template')
+    expect(String(row.note_text)).toContain(`CONSULTANT SUMMARY
+${summary.text}`)
+  })
+
+  it('rebuilds an out-of-date automatic summary at signing but keeps the doctor’s own text', async () => {
+    const stale = { text: 'Old summary about otitis externa.', source: 'ai', basis: 'v1-stale', generated_at: 'x' }
+    await patch({ status: 'COMPLETED', report: completeReport({ consultant_summary: stale }) })
+    expect((db.table('consultations')[0].report as { consultant_summary: { text: string } }).consultant_summary.text).not.toContain('otitis externa')
+
+    db.table('consultations')[0].status = 'CLINICAL_ENTRY'
+    db.table('consultations')[0].report = completeReport()
+    const mine = { text: 'My own summary of this visit.', source: 'doctor', basis: 'v1-old', generated_at: 'x' }
+    await patch({ status: 'COMPLETED', report: completeReport({ consultant_summary: mine }) })
+    expect((db.table('consultations')[0].report as { consultant_summary: { text: string } }).consultant_summary.text).toBe('My own summary of this visit.')
+  })
+
   it('saves a draft report and derives the summary columns from it', async () => {
     const res = await patch({ report: completeReport({ diagnoses: [{ name: 'Otitis externa', code: null, status: 'provisional', source: 'transcript' }] }) })
     expect(res.status).toBe(200)

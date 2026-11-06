@@ -4,6 +4,7 @@
  */
 import { formatPrescriptionsForNote, incompletePrescriptions, parsePrescriptions, type PrescriptionItem } from '@/features/medications/prescription'
 import type { SafetyOverride } from '@/features/medications/safety/engine'
+import { parseSummary, type ConsultantSummary } from './summary'
 
 export type ItemSource = 'transcript' | 'intake' | 'doctor'
 
@@ -37,6 +38,8 @@ export type SopReport = {
   safety_overrides: SafetyOverride[]
   /** Medication-safety result at signing, stamped by the server (reference version + alerts shown). */
   safety_check?: { version: string; checked_at: string; alerts: Array<{ id: string; severity: string; title: string }> } | null
+  /** Overall narrative of the visit for the patient's medical history (see ./summary). */
+  consultant_summary?: ConsultantSummary | null
 }
 
 export function emptyReport(): SopReport {
@@ -58,6 +61,7 @@ export function emptyReport(): SopReport {
     signature: null,
     safety_overrides: [],
     safety_check: null,
+    consultant_summary: null,
   }
 }
 
@@ -265,6 +269,7 @@ export function parseReport(raw: unknown): SopReport {
           .filter((o) => o.alert_id && o.reason)
       : [],
     safety_check: parseSafetyCheck(r.safety_check),
+    consultant_summary: parseSummary(r.consultant_summary),
   }
 }
 
@@ -328,6 +333,7 @@ export function reportToText(
     `${meta.clinicName} · ${meta.date}`,
     `Patient: ${meta.patientName}${meta.patientAge ? ` · ${meta.patientAge}` : ''}${meta.gender ? ` · ${meta.gender}` : ''}${meta.patientId ? ` · ID ${meta.patientId}` : ''}`,
     `Consultant: Dr. ${meta.doctorName.replace(/^Dr\.?\s*/i, '')}`,
+    ...(report.consultant_summary?.text ? ['', 'CONSULTANT SUMMARY', report.consultant_summary.text] : []),
     '',
     'CHIEF COMPLAINT',
     list(report.chief_complaints),
@@ -368,6 +374,9 @@ export function reportColumns(report: SopReport) {
     diagnosis_status: primary ? (primary.status === 'final' ? 'confirmed' : 'working') : null,
     diagnosis_source: primary?.code ? 'icd10cm_2022' : null,
     current_medications: JSON.stringify(report.no_medication ? [] : report.prescriptions),
+    // The medical-history list and older readers use these columns.
+    ai_summary: report.consultant_summary?.text ?? null,
+    summary_provider: report.consultant_summary?.source ?? null,
   }
 }
 
@@ -421,6 +430,7 @@ export function legacyReport(c: {
   diagnosis_code?: string | null
   diagnosis_status?: string | null
   current_medications?: string | null
+  ai_summary?: string | null
 }): SopReport {
   const report = emptyReport()
   const lines = (v?: string | null): ReportItem[] =>
@@ -433,5 +443,6 @@ export function legacyReport(c: {
   }
   report.prescriptions = parsePrescriptions(c.current_medications)
   report.no_medication = report.prescriptions.length === 0
+  if (c.ai_summary?.trim()) report.consultant_summary = { text: c.ai_summary.trim(), source: 'ai', basis: '', generated_at: null, model: null }
   return report
 }
