@@ -58,10 +58,10 @@ Follow this sequence to deploy or run MediKiosk against a Supabase project:
 2. Note your **Project URL**, **anon/publishable key**, **service_role secret key**, and **Database connection string**.
 
 ### Step 2: Apply Database Migrations
-Run the combined migration script in your Supabase SQL Editor:
-- Navigate to **Supabase Dashboard &rarr; SQL Editor**.
-- Copy the contents of `supabase/legacy/combined_all_migrations.sql`.
-- Click **Run**.
+Apply every numbered migration in `supabase/migrations/` (`001` through `018`, in numerical order):
+- **Option A (SQL Editor):** Navigate to **Supabase Dashboard &rarr; SQL Editor** and run each file `001_*.sql` &rarr; `018_*.sql` in order. *(Do not use `supabase/legacy/combined_all_migrations.sql`, which is an older snapshot that stops at `008`.)*
+- **Option B (CLI script):** Set `DATABASE_URL` in `.env.local` and run `node scripts/run-migrations.js`.
+
 This creates all tables, indexes, constraints, trigger functions, and RLS policies:
 - `clinics`, `profiles`, `clinic_members`, `invitations`
 - `patients`, `patient_intake_links`, `consents`, `patient_media`

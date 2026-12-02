@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/db/supabase/server'
+import { authFailureResponse } from '@/lib/db/supabase/auth-errors'
 
 export async function POST(req: Request) {
   try {
@@ -25,10 +26,7 @@ export async function POST(req: Request) {
     })
 
     if (authError || !authData.user) {
-      return NextResponse.json(
-        { error: authError?.message || 'Invalid administrator credentials' },
-        { status: 401 },
-      )
+      return authFailureResponse(authError, 'Invalid administrator credentials')
     }
 
     // Verify platform_role === 'super_admin' and account_status === 'active'
